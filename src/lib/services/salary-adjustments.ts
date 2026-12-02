@@ -152,7 +152,8 @@ function persistToFile(items: SalaryAdjustment[]) {
 export async function listSalaryAdjustments(organizationId?: string): Promise<SalaryAdjustment[]> {
   const all = loadFromFileOrMemory();
   if (!organizationId) return all;
-  return all.filter((item) => !item.organizationId || item.organizationId === organizationId);
+  // Strictly isolate by organizationId (no cross-tenant leakage)
+  return all.filter((item) => item.organizationId === organizationId);
 }
 
 export async function createSalaryAdjustment(
@@ -355,8 +356,13 @@ export async function resendSalaryNotification(
 export async function deleteSalaryAdjustment(organizationId: string, id: string): Promise<boolean> {
   const currentList = loadFromFileOrMemory();
   const cleanId = id.trim().toLowerCase();
+  const cleanOrgId = (organizationId || "").trim();
   const initialCount = currentList.length;
-  const filtered = currentList.filter((item) => item.id.trim().toLowerCase() !== cleanId);
+
+  // Strictly isolate deletion to matching organizationId
+  const filtered = currentList.filter(
+    (item) => !(item.id.trim().toLowerCase() === cleanId && (!cleanOrgId || !item.organizationId || item.organizationId === cleanOrgId))
+  );
 
   if (filtered.length !== initialCount) {
     persistToFile(filtered);

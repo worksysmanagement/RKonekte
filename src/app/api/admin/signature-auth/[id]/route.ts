@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth, handleApiError } from "@/lib/auth/guard";
+import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
   updateSignatureAuthRequest,
   deleteSignatureAuthRequest,
@@ -10,7 +10,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const session = await requireAuth();
+    const { user: session, organizationId } = await requireTenantUser();
     const roleLower = (session.role || "").toLowerCase();
     if (
       roleLower.includes("employ") ||
@@ -57,10 +57,10 @@ export async function PATCH(
       updates.pdfUrl = body.pdfUrl;
     }
 
-    const updated = await updateSignatureAuthRequest(id, updates);
+    const updated = await updateSignatureAuthRequest(id, updates, organizationId);
     if (!updated) {
       return NextResponse.json(
-        { error: "Demande de signature introuvable." },
+        { error: "Demande de signature introuvable ou non autorisée." },
         { status: 404 }
       );
     }
@@ -76,7 +76,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const session = await requireAuth();
+    const { user: session, organizationId } = await requireTenantUser();
     const roleLower = (session.role || "").toLowerCase();
     if (
       roleLower.includes("employ") ||
@@ -93,8 +93,16 @@ export async function DELETE(
     const resolvedParams = await Promise.resolve(context.params);
     const id = resolvedParams?.id ? decodeURIComponent(resolvedParams.id) : "";
 
-    if (id) {
-      await deleteSignatureAuthRequest(id);
+    if (!id) {
+      return NextResponse.json({ error: "Identifiant manquant." }, { status: 400 });
+    }
+
+    const deleted = await deleteSignatureAuthRequest(id, organizationId);
+    if (!deleted) {
+      return NextResponse.json(
+        { error: "Demande de signature introuvable ou non autorisée." },
+        { status: 404 }
+      );
     }
 
     return NextResponse.json({ success: true, message: "Demande supprimée avec succès." });

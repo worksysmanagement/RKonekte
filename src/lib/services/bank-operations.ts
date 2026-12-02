@@ -449,10 +449,14 @@ export async function updateBankAccount(
   const nowEpoch = Date.now();
 
   const current = idx !== -1 ? store.accounts[idx] : null;
+  // Strict tenant boundary check
+  if (current && current.organizationId !== organizationId) {
+    return null;
+  }
 
   const updated: BankAccount = {
     id,
-    organizationId: current ? current.organizationId : organizationId,
+    organizationId,
     bankName: updates.bankName !== undefined ? updates.bankName.trim() : current?.bankName || "",
     accountName: updates.accountName !== undefined ? updates.accountName.trim() : current?.accountName || "",
     accountNumber: updates.accountNumber !== undefined ? updates.accountNumber.trim() : current?.accountNumber || "",
@@ -485,13 +489,15 @@ export async function updateBankAccount(
       const { error: accUpdateError } = await supabase
         .from("bank_accounts")
         .update(supabaseUpdatePayload)
-        .eq("id", id);
+        .eq("id", id)
+        .eq("organization_id", organizationId);
       if (accUpdateError) {
         const { initial_balance_date: _ignored, ...fallbackPayload } = supabaseUpdatePayload;
         const { error: retryErr } = await supabase
           .from("bank_accounts")
           .update(fallbackPayload)
-          .eq("id", id);
+          .eq("id", id)
+          .eq("organization_id", organizationId);
         if (retryErr) {
           console.warn("Supabase bank_account update error:", retryErr.message);
         }
@@ -530,8 +536,12 @@ export async function deleteBankAccount(organizationId: string, id: string): Pro
   const store = loadStore();
   const initialAccLen = store.accounts.length;
   const initialTxLen = store.transactions.length;
-  store.accounts = store.accounts.filter((acc) => acc.id !== id);
-  store.transactions = store.transactions.filter((tx) => tx.bankAccountId !== id);
+  store.accounts = store.accounts.filter(
+    (acc) => !(acc.id === id && (!organizationId || acc.organizationId === organizationId))
+  );
+  store.transactions = store.transactions.filter(
+    (tx) => !(tx.bankAccountId === id && (!organizationId || tx.organizationId === organizationId))
+  );
   if (store.accounts.length !== initialAccLen || store.transactions.length !== initialTxLen) {
     persistStore(store);
   }
@@ -827,6 +837,11 @@ export async function deleteBankTransaction(
   const store = loadStore();
   const txIdx = store.transactions.findIndex((t) => t.id === id);
   let tx = txIdx !== -1 ? store.transactions[txIdx] : null;
+
+  // Strict tenant boundary check on local item
+  if (tx && tx.organizationId && organizationId && tx.organizationId !== organizationId) {
+    return false;
+  }
 
   // 1. Handle in Supabase
   if (isSupabaseConfigured()) {

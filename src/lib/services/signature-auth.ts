@@ -152,8 +152,8 @@ export async function listSignatureAuthRequests(
 
   let filtered = all;
   if (organizationId) {
-    // If requests have organizationId, match; if legacy request without organizationId, allow it
-    filtered = filtered.filter((r) => !r.organizationId || r.organizationId === organizationId);
+    // Strictly isolate by organizationId (no cross-tenant leakage)
+    filtered = filtered.filter((r) => r.organizationId === organizationId);
   }
 
   if (filter?.status && filter.status !== "ALL") {
@@ -213,11 +213,21 @@ export async function createSignatureAuthRequest(
 
 export async function updateSignatureAuthRequest(
   id: string,
-  updates: Partial<SignatureAuthRequest>
+  updates: Partial<SignatureAuthRequest>,
+  organizationId?: string
 ): Promise<SignatureAuthRequest | null> {
   const current = ensureFileInitialized();
   const index = current.findIndex((r) => r.id === id);
   if (index === -1) {
+    return null;
+  }
+
+  // Strict tenant boundary check
+  if (
+    organizationId &&
+    current[index].organizationId &&
+    current[index].organizationId !== organizationId
+  ) {
     return null;
   }
 
@@ -233,8 +243,25 @@ export async function updateSignatureAuthRequest(
   return updatedItem;
 }
 
-export async function deleteSignatureAuthRequest(id: string): Promise<boolean> {
+export async function deleteSignatureAuthRequest(
+  id: string,
+  organizationId?: string
+): Promise<boolean> {
   const current = ensureFileInitialized();
+  const target = current.find((r) => r.id === id);
+  if (!target) {
+    return false;
+  }
+
+  // Strict tenant boundary check
+  if (
+    organizationId &&
+    target.organizationId &&
+    target.organizationId !== organizationId
+  ) {
+    return false;
+  }
+
   const filtered = current.filter((r) => r.id !== id);
   if (filtered.length === current.length) {
     return false;

@@ -10,15 +10,26 @@ import {
 export async function runSubscriptionsMigration() {
   console.log("Starting Supabase migration for subscriptions & billing...");
 
-  const client = new Client({
-    host: "aws-0-us-east-1.pooler.supabase.com",
-    port: 6543,
-    user: "postgres.ldpravbrnpwwdurlqdyq",
-    password: "SysAdmin2026Y",
-    database: "postgres",
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 15000,
-  });
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!password && !process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL ou SUPABASE_DB_PASSWORD requis.");
+  }
+
+  const client = process.env.DATABASE_URL
+    ? new Client({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      })
+    : new Client({
+        host: "aws-0-us-east-1.pooler.supabase.com",
+        port: 6543,
+        user: "postgres.ldpravbrnpwwdurlqdyq",
+        password,
+        database: "postgres",
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      });
 
   await client.connect();
   console.log("Connected to Supabase PostgreSQL.");
@@ -107,16 +118,11 @@ export async function runSubscriptionsMigration() {
     await client.query(`
       DO $$
       BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies WHERE tablename = 'platform_subscription_settings' AND policyname = 'service_role_platform_subscription_settings'
-        ) THEN
-          CREATE POLICY service_role_platform_subscription_settings ON public.platform_subscription_settings FOR ALL USING (true) WITH CHECK (true);
-        END IF;
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies WHERE tablename = 'subscription_renewals' AND policyname = 'service_role_subscription_renewals'
-        ) THEN
-          CREATE POLICY service_role_subscription_renewals ON public.subscription_renewals FOR ALL USING (true) WITH CHECK (true);
-        END IF;
+        DROP POLICY IF EXISTS service_role_platform_subscription_settings ON public.platform_subscription_settings;
+        CREATE POLICY service_role_platform_subscription_settings ON public.platform_subscription_settings FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS service_role_subscription_renewals ON public.subscription_renewals;
+        CREATE POLICY service_role_subscription_renewals ON public.subscription_renewals FOR ALL TO service_role USING (true) WITH CHECK (true);
       END $$;
     `);
     console.log("✓ RLS & policies enabled.");

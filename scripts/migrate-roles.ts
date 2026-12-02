@@ -31,15 +31,27 @@ export async function migrateLocalSqliteRoles() {
 
 export async function migrateSupabaseRoles() {
   console.log("--> Migrating roles in Supabase PostgreSQL...");
-  const client = new Client({
-    host: "aws-0-us-east-1.pooler.supabase.com",
-    port: 6543,
-    user: "postgres.ldpravbrnpwwdurlqdyq",
-    password: "SysAdmin2026Y",
-    database: "postgres",
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 15000,
-  });
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!password && !process.env.DATABASE_URL) {
+    console.warn("DATABASE_URL ou SUPABASE_DB_PASSWORD manquant : migration Supabase ignorée.");
+    return;
+  }
+
+  const client = process.env.DATABASE_URL
+    ? new Client({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      })
+    : new Client({
+        host: "aws-0-us-east-1.pooler.supabase.com",
+        port: 6543,
+        user: "postgres.ldpravbrnpwwdurlqdyq",
+        password,
+        database: "postgres",
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      });
 
   try {
     await client.connect();

@@ -336,4 +336,50 @@ CREATE INDEX IF NOT EXISTS sub_renewals_org_idx ON public.subscription_renewals(
 CREATE INDEX IF NOT EXISTS sub_renewals_status_idx ON public.subscription_renewals(organization_id, status);
 ALTER TABLE IF EXISTS public.subscription_renewals ENABLE ROW LEVEL SECURITY;
 
+-- 14. Table: Administrative Documents & Recipients (Échanges Administratifs)
+CREATE TABLE IF NOT EXISTS public.administrative_documents (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  sender_user_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  sender_email TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_type TEXT NOT NULL,
+  file_extension TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  file_hash TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  storage_provider TEXT NOT NULL DEFAULT 'local',
+  batch_id TEXT,
+  is_archived BOOLEAN NOT NULL DEFAULT false,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS admin_docs_org_idx ON public.administrative_documents(organization_id);
+CREATE INDEX IF NOT EXISTS admin_docs_sender_idx ON public.administrative_documents(sender_user_id);
+ALTER TABLE IF EXISTS public.administrative_documents ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.administrative_document_recipients (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES public.administrative_documents(id) ON DELETE CASCADE,
+  organization_id TEXT NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  recipient_user_id TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  recipient_email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'DELIVERED',
+  delivered_at BIGINT NOT NULL,
+  viewed_at BIGINT,
+  notification_email_sent BOOLEAN NOT NULL DEFAULT false,
+  notification_email_sent_at BIGINT,
+  notification_email_error TEXT,
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS admin_doc_recp_org_idx ON public.administrative_document_recipients(organization_id);
+CREATE INDEX IF NOT EXISTS admin_doc_recp_user_idx ON public.administrative_document_recipients(recipient_user_id);
+CREATE INDEX IF NOT EXISTS admin_doc_recp_doc_idx ON public.administrative_document_recipients(document_id);
+ALTER TABLE IF EXISTS public.administrative_document_recipients ENABLE ROW LEVEL SECURITY;
+
+
 

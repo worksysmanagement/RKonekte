@@ -54,12 +54,17 @@ async function run() {
     const user = isPooler ? "postgres.ldpravbrnpwwdurlqdyq" : "postgres";
     console.log(`🔌 Essai sur ${host}:${port}...`);
 
+    const password = process.env.SUPABASE_DB_PASSWORD;
+    if (!password) {
+      throw new Error("Variable d'environnement SUPABASE_DB_PASSWORD manquante.");
+    }
+
     const client = new Client({
       host,
       port,
       database: "postgres",
       user,
-      password: process.env.SUPABASE_DB_PASSWORD || "SysAdmin2026Y",
+      password,
       ssl: { rejectUnauthorized: false },
       connectionTimeoutMillis: 5000,
     });

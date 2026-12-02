@@ -4,6 +4,10 @@ export async function runUserActivityMigration() {
   console.log("Starting Supabase migration for user activity tracking (last_login_at, last_seen_at)...");
 
   const connectionString = process.env.DATABASE_URL;
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!connectionString && !password) {
+    throw new Error("DATABASE_URL ou SUPABASE_DB_PASSWORD requis.");
+  }
   const client = connectionString
     ? new Client({
         connectionString,
@@ -14,7 +18,7 @@ export async function runUserActivityMigration() {
         host: "aws-0-us-east-1.pooler.supabase.com",
         port: 6543,
         user: "postgres.ldpravbrnpwwdurlqdyq",
-        password: "SysAdmin2026Y",
+        password,
         database: "postgres",
         ssl: { rejectUnauthorized: false },
         connectionTimeoutMillis: 15000,

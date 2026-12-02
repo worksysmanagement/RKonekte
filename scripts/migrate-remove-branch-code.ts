@@ -3,15 +3,26 @@ import { Client } from "pg";
 export async function runRemoveBranchCodeMigration() {
   console.log("Starting migration: remove branch code & switch default matricule format to FULLNAME_SEQ...");
 
-  const client = new Client({
-    host: "aws-0-us-east-1.pooler.supabase.com",
-    port: 6543,
-    user: "postgres.ldpravbrnpwwdurlqdyq",
-    password: "SysAdmin2026Y",
-    database: "postgres",
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 10000,
-  });
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!password && !process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL ou SUPABASE_DB_PASSWORD requis.");
+  }
+
+  const client = process.env.DATABASE_URL
+    ? new Client({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 10000,
+      })
+    : new Client({
+        host: "aws-0-us-east-1.pooler.supabase.com",
+        port: 6543,
+        user: "postgres.ldpravbrnpwwdurlqdyq",
+        password,
+        database: "postgres",
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 10000,
+      });
 
   await client.connect();
   console.log("Connected to Supabase PostgreSQL.");

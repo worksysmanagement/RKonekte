@@ -3,15 +3,26 @@ import { Client } from "pg";
 export async function runCompanyEventsMigration() {
   console.log("Starting Supabase migration for company_events...");
 
-  const client = new Client({
-    host: "aws-0-us-east-1.pooler.supabase.com",
-    port: 6543,
-    user: "postgres.ldpravbrnpwwdurlqdyq",
-    password: "SysAdmin2026Y",
-    database: "postgres",
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 10000,
-  });
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!password && !process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL ou SUPABASE_DB_PASSWORD requis.");
+  }
+
+  const client = process.env.DATABASE_URL
+    ? new Client({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 10000,
+      })
+    : new Client({
+        host: "aws-0-us-east-1.pooler.supabase.com",
+        port: 6543,
+        user: "postgres.ldpravbrnpwwdurlqdyq",
+        password,
+        database: "postgres",
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 10000,
+      });
 
   await client.connect();
   console.log("Connected to Supabase PostgreSQL.");
@@ -61,11 +72,8 @@ export async function runCompanyEventsMigration() {
     await client.query(`
       DO $$
       BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies WHERE tablename = 'company_events' AND policyname = 'service_role_company_events'
-        ) THEN
-          CREATE POLICY service_role_company_events ON public.company_events FOR ALL USING (true) WITH CHECK (true);
-        END IF;
+        DROP POLICY IF EXISTS service_role_company_events ON public.company_events;
+        CREATE POLICY service_role_company_events ON public.company_events FOR ALL TO service_role USING (true) WITH CHECK (true);
       END $$;
     `);
     console.log("✓ RLS & policy enabled for public.company_events.");

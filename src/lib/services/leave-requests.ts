@@ -235,7 +235,11 @@ export async function getLeaveRequestByToken(rawToken: string, dbInstance?: any)
  */
 export async function getLeaveRequestById(id: string, organizationId: string, dbInstance?: any) {
   if (!dbInstance) {
-    return await supabaseDb.leaveRequests.getById(id);
+    const supaReq = await supabaseDb.leaveRequests.getById(id, organizationId);
+    if (!supaReq || (organizationId && supaReq.organizationId !== organizationId)) {
+      return null;
+    }
+    return supaReq;
   }
   const db = dbInstance || getDb();
   const [req] = await db

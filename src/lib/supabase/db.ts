@@ -1463,15 +1463,21 @@ export const supabaseDb = {
       return { leaveRequest, rawAccessToken };
     },
 
-    async getById(id: string): Promise<(LeaveRequest & { signatureUrl?: string | null; signerName?: string | null; signerRole?: string | null }) | null> {
+    async getById(id: string, organizationId?: string): Promise<(LeaveRequest & { signatureUrl?: string | null; signerName?: string | null; signerRole?: string | null }) | null> {
       const supabase = getSupabaseAdminClient();
-      const { data, error } = await supabase
+      let query = supabase
         .from("leave_requests")
         .select("*")
-        .eq("id", id)
-        .maybeSingle();
+        .eq("id", id);
+
+      if (organizationId) {
+        query = query.eq("organization_id", organizationId);
+      }
+
+      const { data, error } = await query.maybeSingle();
 
       if (error || !data) return null;
+      if (organizationId && data.organization_id !== organizationId) return null;
 
       if (data.status === "APPROVED") {
         const { data: auditData } = await supabase

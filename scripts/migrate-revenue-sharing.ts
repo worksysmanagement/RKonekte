@@ -3,15 +3,26 @@ import { Client } from "pg";
 export async function runRevenueSharingMigration() {
   console.log("Starting Supabase migration for Dynamic Revenue Sharing...");
 
-  const client = new Client({
-    host: "aws-0-us-east-1.pooler.supabase.com",
-    port: 6543,
-    user: "postgres.ldpravbrnpwwdurlqdyq",
-    password: "SysAdmin2026Y",
-    database: "postgres",
-    ssl: { rejectUnauthorized: false },
-    connectionTimeoutMillis: 15000,
-  });
+  const password = process.env.SUPABASE_DB_PASSWORD;
+  if (!password && !process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL ou SUPABASE_DB_PASSWORD requis.");
+  }
+
+  const client = process.env.DATABASE_URL
+    ? new Client({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      })
+    : new Client({
+        host: "aws-0-us-east-1.pooler.supabase.com",
+        port: 6543,
+        user: "postgres.ldpravbrnpwwdurlqdyq",
+        password,
+        database: "postgres",
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 15000,
+      });
 
   await client.connect();
   console.log("Connected to Supabase PostgreSQL.");
@@ -85,16 +96,11 @@ export async function runRevenueSharingMigration() {
     await client.query(`
       DO $$
       BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies WHERE tablename = 'revenue_sharing_configs' AND policyname = 'service_role_revenue_sharing_configs'
-        ) THEN
-          CREATE POLICY service_role_revenue_sharing_configs ON public.revenue_sharing_configs FOR ALL USING (true) WITH CHECK (true);
-        END IF;
-        IF NOT EXISTS (
-          SELECT 1 FROM pg_policies WHERE tablename = 'revenue_sharing_proposals' AND policyname = 'service_role_revenue_sharing_proposals'
-        ) THEN
-          CREATE POLICY service_role_revenue_sharing_proposals ON public.revenue_sharing_proposals FOR ALL USING (true) WITH CHECK (true);
-        END IF;
+        DROP POLICY IF EXISTS service_role_revenue_sharing_configs ON public.revenue_sharing_configs;
+        CREATE POLICY service_role_revenue_sharing_configs ON public.revenue_sharing_configs FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+        DROP POLICY IF EXISTS service_role_revenue_sharing_proposals ON public.revenue_sharing_proposals;
+        CREATE POLICY service_role_revenue_sharing_proposals ON public.revenue_sharing_proposals FOR ALL TO service_role USING (true) WITH CHECK (true);
       END $$;
     `);
     console.log("✓ RLS policies configured.");
