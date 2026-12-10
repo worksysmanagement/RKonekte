@@ -148,21 +148,18 @@ export function AdminShell({
             userBranchName={userBranchName}
           />
           {showBanner && (
-            <div className="print:hidden px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-50 text-amber-950">
-              <div className="flex items-start sm:items-center gap-3">
-                <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-[#FF7900] text-white">
-                  <Clock className="w-4 h-4" />
-                </div>
+            <div className="print:hidden px-4 sm:px-6 lg:px-8 py-3 flex justify-center text-red-700 text-center">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                 <div>
-                  <div className="text-xs sm:text-sm font-bold flex items-center gap-2 flex-wrap">
+                  <div className="text-xs sm:text-sm font-bold flex items-center justify-center gap-2 flex-wrap">
                     <span>{bannerHeadline}</span>
                     {typeof days === "number" && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-200/80 text-amber-950">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800">
                         J-{days}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs mt-0.5 text-amber-900/90">
+                  <p className="text-xs mt-0.5 text-red-700">
                     {bannerSub}
                   </p>
                 </div>
