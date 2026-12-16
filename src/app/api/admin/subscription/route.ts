@@ -15,12 +15,12 @@ import {
 export async function GET(req: NextRequest) {
   try {
     const { user, organizationId } = await requireTenantUser();
-    if (user.role !== "SUPER_ADMIN") {
+    if (user.role !== "ORGANIZATION_ADMIN") {
       return NextResponse.json(
         {
           canManageSubscription: false,
-          error: "Gestion des abonnements réservée à l'interface Super-Administration.",
-          message: "Gestion des abonnements réservée à l'interface Super-Administration.",
+          error: "La gestion de l'abonnement est réservée à l'administrateur de l'entreprise.",
+          message: "La gestion de l'abonnement est réservée à l'administrateur de l'entreprise.",
         },
         { status: 403 }
       );
@@ -42,12 +42,6 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const { user, organizationId } = await requireOrgAdmin();
-    if (user.role !== "SUPER_ADMIN") {
-      return NextResponse.json(
-        { error: "Gestion des abonnements réservée à l'interface Super-Administration." },
-        { status: 403 }
-      );
-    }
     const body = await req.json();
     const origin = resolveAppOrigin(req.headers);
 
@@ -88,12 +82,6 @@ export async function POST(req: NextRequest) {
 export async function DELETE() {
   try {
     const { user, organizationId } = await requireOrgAdmin();
-    if (user.role !== "SUPER_ADMIN") {
-      return NextResponse.json(
-        { error: "Gestion des abonnements réservée à l'interface Super-Administration." },
-        { status: 403 }
-      );
-    }
     await cancelPendingSubscriptionReference(organizationId);
     const overview = await getOrganizationSubscriptionOverview(organizationId);
     return NextResponse.json({

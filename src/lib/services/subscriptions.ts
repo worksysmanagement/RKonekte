@@ -6,6 +6,7 @@ import {
   users,
 } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { createSubscriptionPortalToken } from "@/lib/auth/session";
 import { supabaseDb } from "@/lib/supabase/db";
 import {
   addCalendarMonths,
@@ -26,12 +27,14 @@ import {
 } from "@/lib/utils/subscription";
 import { snapshotRevenueForRenewal } from "./revenue-sharing";
 import {
+  generateSubscriptionPaymentSubmittedConfirmationEmail,
   generateSubscriptionDecisionEmail,
   generateSubscriptionReminderEmail,
   generateSubscriptionWelcomeEmail,
   generateSuperAdminPaymentSubmittedEmail,
   resolveAppOrigin,
   sendEmail,
+  type EmailAttachment,
 } from "@/lib/notifications/email";
 
 function mapSqliteSettings(row: any): PlatformSubscriptionSettingsData {
@@ -56,6 +59,25 @@ function mapSqliteSettings(row: any): PlatformSubscriptionSettingsData {
       row.superAdminAlertEmail || DEFAULT_SUBSCRIPTION_SETTINGS.superAdminAlertEmail,
     updatedAt: Number(row.updatedAt || 0),
   };
+}
+
+async function buildSubscriptionPortalUrl(
+  origin: string,
+  organizationId: string,
+  organizationName: string,
+  userId?: string | null,
+  userName?: string | null,
+  userEmail?: string | null
+): Promise<string> {
+  const token = await createSubscriptionPortalToken({
+    purpose: "SUBSCRIPTION_PAYMENT_PORTAL",
+    organizationId,
+    organizationName,
+    userId: userId || "",
+    userName: userName || "Responsable",
+    userEmail: userEmail || "",
+  });
+  return `${origin}/subscription/payment?token=${encodeURIComponent(token)}`;
 }
 
 function mapSqliteRenewal(row: any): SubscriptionRenewalItem {
@@ -356,7 +378,7 @@ export async function submitSubscriptionPaymentReference(
     );
   }
 
-  const [{ org }, settings, history] = await Promise.all([
+  const [{ org, admin }, settings, history] = await Promise.all([
     getOrgAndAdminInternal(params.organizationId, dbInstance),
     getPlatformSubscriptionSettings(dbInstance),
     listOrganizationRenewalHistory(params.organizationId, dbInstance),
@@ -451,6 +473,7 @@ export async function submitSubscriptionPaymentReference(
   // Send alert email to SuperAdmin (non-blocking)
   const alertEmail =
     settings.superAdminAlertEmail?.trim() || process.env.SMTP_USER?.trim() || "";
+  const proofAttachment = buildPaymentProofAttachment(cleanProofUrl, cleanProofName);
   if (alertEmail && !dbInstance) {
     try {
       const origin = resolveAppOrigin(undefined, params.origin);
@@ -468,9 +491,44 @@ export async function submitSubscriptionPaymentReference(
         payerNote: params.payerNote?.trim() || null,
         superAdminUrl: `${origin}/super-admin/organizations`,
       });
-      await sendEmail({ to: alertEmail, subject, html, text });
+      await sendEmail({
+        to: alertEmail,
+        subject,
+        html,
+        text,
+        attachments: proofAttachment ? [proofAttachment] : undefined,
+      });
     } catch (err) {
       console.error("Failed to send SuperAdmin payment alert email:", err);
+    }
+  }
+
+  const companyEmail = admin?.email || params.userEmail || org.email || "";
+  if (companyEmail && !dbInstance) {
+    try {
+      const origin = resolveAppOrigin(undefined, params.origin);
+      const subscriptionUrl = await buildSubscriptionPortalUrl(
+        origin,
+        params.organizationId,
+        org.name,
+        admin?.id || params.userId,
+        admin?.name || params.userName,
+        admin?.email || params.userEmail || org.email
+      );
+      const { subject, html, text } = generateSubscriptionPaymentSubmittedConfirmationEmail({
+        recipientName: admin?.name || params.userName || "Responsable",
+        companyName: org.name,
+        email: companyEmail,
+        durationMonths,
+        amountLabel: formatMoney(plan.price, plan.currency),
+        paymentMethod: cleanMethod,
+        paymentReference: cleanRef || null,
+        supportEmail: alertEmail || process.env.SMTP_USER?.trim() || "rkonekte509@gmail.com",
+        subscriptionUrl,
+      });
+      await sendEmail({ to: companyEmail, subject, html, text });
+    } catch (err) {
+      console.error("Failed to send subscription request confirmation email:", err);
     }
   }
 
@@ -479,6 +537,25 @@ export async function submitSubscriptionPaymentReference(
 
 // small internal sanitizer helper kept next to usage
 const submittedByNameFix = (v?: string | null) => (v ? v.trim() : null);
+
+function buildPaymentProofAttachment(
+  proofDataUrl: string | null,
+  proofFileName: string | null
+): EmailAttachment | null {
+  if (!proofDataUrl) return null;
+  const match = proofDataUrl.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+  if (!match) return null;
+
+  const contentType = match[1].toLowerCase();
+  const content = Buffer.from(match[2], "base64");
+  if (!content.length) return null;
+
+  const fallbackExtension = contentType === "application/pdf" ? ".pdf" : ".img";
+  const filename = (proofFileName || `preuve-paiement${fallbackExtension}`)
+    .replace(/[\\/:*?"<>|\r\n]/g, "_")
+    .slice(0, 140);
+  return { filename, content, contentType };
+}
 
 export async function cancelPendingSubscriptionReference(
   organizationId: string,
@@ -952,6 +1029,14 @@ export async function maybeSendSubscriptionReminders(
     if (!recipient) return { sentType: null };
 
     const appOrigin = resolveAppOrigin(undefined, origin);
+    const subscriptionUrl = await buildSubscriptionPortalUrl(
+      appOrigin,
+      organizationId,
+      org.name,
+      admin?.id,
+      admin?.name,
+      admin?.email || org.email
+    );
     const { subject, html, text } = generateSubscriptionReminderEmail({
       recipientName: admin?.name || "Responsable",
       companyName: org.name,
@@ -962,7 +1047,7 @@ export async function maybeSendSubscriptionReminders(
       autoMessageBody: settings.autoMessageBody,
       plans: buildSubscriptionPlans(settings),
       paymentAccounts: settings.paymentAccounts,
-      subscriptionUrl: `${appOrigin}/login`,
+      subscriptionUrl,
     });
 
     await sendEmail({ to: recipient, subject, html, text });

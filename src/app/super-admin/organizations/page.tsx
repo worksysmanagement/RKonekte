@@ -265,7 +265,7 @@ export default function SuperAdminOrganizationsPage() {
 
       const json = await res.json();
       if (!res.ok) {
-        showSystemToast(json.error || "Erreur lors du renouvellement.", "error");
+        showSystemToast(json.error || "Erreur lors du renouvelement.", "error");
         return;
       }
 
@@ -502,6 +502,7 @@ export default function SuperAdminOrganizationsPage() {
                   const isStopped = Boolean(sub?.serviceStopped);
                   const isExpired = Boolean(sub?.isExpired);
                   const isPendingActivation = sub?.phase === "PENDING_ACTIVATION";
+                  const isFreeTrial = Boolean(org.activatedAt && !org.lastRenewedAt);
 
                   return (
                     <tr key={org.id} className="hover:bg-slate-50/70 transition-colors">
@@ -522,7 +523,11 @@ export default function SuperAdminOrganizationsPage() {
 
                       {/* 2. DERNIER RENOUVELLEMENT */}
                       <td className="px-3 py-3.5 text-xs font-medium text-[#64748B] whitespace-nowrap tabular-nums">
-                        {formatFrDate(org.lastRenewedAt)}
+                        {org.lastRenewedAt
+                          ? formatFrDate(org.lastRenewedAt)
+                          : isFreeTrial
+                          ? "Période gratuite"
+                          : "—"}
                       </td>
 
                       {/* 3. PROCHAINE EXPIRATION */}
@@ -546,17 +551,17 @@ export default function SuperAdminOrganizationsPage() {
                           ) : isExpired ? (
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 whitespace-nowrap">
                               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                              <span>{sub.countdownLabel} • Accès bloqué</span>
+                              <span>{isFreeTrial ? "Période gratuite terminée • " : ""}{sub.countdownLabel} • Accès bloqué</span>
                             </span>
                           ) : sub?.shouldShowCountdownBanner ? (
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FF7900] whitespace-nowrap">
                               <Clock className="w-3.5 h-3.5 text-[#FF7900] shrink-0" />
-                              <span>{sub.countdownLabel}</span>
+                              <span>{isFreeTrial ? "Période gratuite • " : ""}{sub.countdownLabel}</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 whitespace-nowrap">
                               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                              <span>{sub?.countdownLabel || "Actif"}</span>
+                              <span>{isFreeTrial ? "Période gratuite • " : ""}{sub?.countdownLabel || "Actif"}</span>
                             </span>
                           )}
 
@@ -807,34 +812,6 @@ export default function SuperAdminOrganizationsPage() {
                       </button>
                     </div>
                   )}
-
-                  {/* BASCULE DÉCISION SOBRE SANS FOND COLORÉ */}
-                  <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-slate-200/70">
-                    <button
-                      type="button"
-                      onClick={() => setRenewTab("APPROVE")}
-                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 bg-white shadow-2xs ${
-                        renewTab === "APPROVE"
-                          ? "ring-2 ring-emerald-600 text-emerald-700"
-                          : "text-[#64748B] hover:text-[#062653]"
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>Valider &amp; Renouveler</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRenewTab("REJECT")}
-                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 bg-white shadow-2xs ${
-                        renewTab === "REJECT"
-                          ? "ring-2 ring-rose-600 text-rose-700"
-                          : "text-[#64748B] hover:text-rose-700"
-                      }`}
-                    >
-                      <XCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Refuser la référence</span>
-                    </button>
-                  </div>
                 </div>
               )}
 
@@ -853,25 +830,6 @@ export default function SuperAdminOrganizationsPage() {
                         placeholder="Ex : Référence introuvable sur notre compte MonCash ou montant incomplet."
                         className="w-full p-3 text-xs bg-white shadow-2xs rounded-xl outline-none"
                       />
-                    </div>
-                    <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        disabled={processingRenewal}
-                        onClick={() => setRenewOrg(null)}
-                        className="px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#062653] bg-white shadow-2xs rounded-lg cursor-pointer"
-                      >
-                        Fermer
-                      </button>
-                      <button
-                        type="button"
-                        disabled={processingRenewal}
-                        onClick={handleConfirmRejectRenewal}
-                        className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <XCircle className="w-4 h-4" />
-                        <span>{processingRenewal ? "Traitement..." : "Confirmer le refus"}</span>
-                      </button>
                     </div>
                   </div>
                 ) : (
@@ -996,37 +954,16 @@ export default function SuperAdminOrganizationsPage() {
                         />
                       )}
                     </div>
-
-                    <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        disabled={processingRenewal}
-                        onClick={() => setRenewOrg(null)}
-                        className="px-4 py-2 text-xs font-semibold text-[#64748B] hover:text-[#062653] bg-[#F4F6F9] hover:bg-slate-200/70 rounded-lg cursor-pointer"
-                      >
-                        Annuler
-                      </button>
-                      <button
-                        type="button"
-                        disabled={processingRenewal}
-                        onClick={handleConfirmApproveRenewal}
-                        className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>
-                          {processingRenewal
-                            ? "Validation..."
-                            : `Confirmer (+${durationMonths} mois${
-                                selectedPlan
-                                  ? ` • ${formatMoney(selectedPlan.price, selectedPlan.currency)}`
-                                  : ""
-                              })`}
-                        </span>
-                      </button>
-                    </div>
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* ACTIONS FINALES */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100">
+              <button type="button" disabled={processingRenewal} onClick={() => setRenewOrg(null)} className="h-10 px-4 text-xs font-bold text-[#64748B] bg-[#F4F6F9] hover:bg-slate-200/70 hover:text-[#062653] rounded-lg cursor-pointer disabled:opacity-50">En attente</button>
+              <button type="button" disabled={processingRenewal} onClick={() => renewTab === "REJECT" ? handleConfirmRejectRenewal() : setRenewTab("REJECT")} className="h-10 px-4 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50">Refuser</button>
+              <button type="button" disabled={processingRenewal} onClick={() => renewTab === "REJECT" ? setRenewTab("APPROVE") : handleConfirmApproveRenewal()} className="h-10 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer disabled:opacity-50">Valider (+{durationMonths} mois)</button>
             </div>
           </div>
         )}

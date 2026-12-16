@@ -1659,11 +1659,15 @@ export default function SuperAdminOverviewPage() {
                   </strong>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F4F6F9]">
-                  <span className="text-[11px] text-[#64748B] block">Dernier renouvellement</span>
+                  <span className="text-[11px] text-[#64748B] block">
+                    {inspectOrgSummary.lastRenewedAt ? "Dernier renouvellement" : "Période gratuite initiale"}
+                  </span>
                   <strong className="text-sm text-[#062653]">
                     {inspectOrgSummary.lastRenewedAt
                       ? formatFrDate(inspectOrgSummary.lastRenewedAt)
-                      : "Aucun (1er mois)"}
+                      : inspectOrgSummary.activatedAt
+                      ? `Offerte jusqu'au ${formatFrDate(inspectOrgSummary.subscriptionExpiresAt)}`
+                      : "Commence à l'activation du compte"}
                   </strong>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F4F6F9]">

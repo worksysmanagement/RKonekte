@@ -177,9 +177,58 @@ export function AdminHeader({
     let isMounted = true;
     async function fetchPendingNotifications() {
       if (isSuperAdmin) {
-        if (isMounted) setNotificationsList([]);
+        try {
+          const readIds = new Set<string>(
+            JSON.parse(localStorage.getItem("rkonekte_read_event_notifs") || "[]")
+          );
+          const dismissedIds = new Set<string>(
+            JSON.parse(localStorage.getItem("rkonekte_dismissed_notifications") || "[]")
+          );
+
+          const res = await fetch("/api/super-admin/organizations", { cache: "no-store" });
+          if (!res.ok) {
+            if (isMounted) setNotificationsList([]);
+            return;
+          }
+
+          const data = await res.json();
+          const organizations = Array.isArray(data?.organizations)
+            ? data.organizations
+            : [];
+
+          const payments: HeaderNotification[] = organizations
+            .filter((org: any) => org.pendingRenewal)
+            .map((org: any) => {
+              const renewal = org.pendingRenewal;
+              const notifId = `payment-renewal-${renewal.id || org.id}`;
+              const submittedAt = renewal.createdAt
+                ? new Date(Number(renewal.createdAt)).toLocaleDateString("fr-FR", {
+                    day: "2-digit",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "Récent";
+
+              return {
+                id: notifId,
+                title: `Paiement soumis — ${org.name || "Entreprise"}`,
+                time: submittedAt,
+                type: "Preuve à vérifier",
+                link: `/super-admin/organizations`,
+                unread: !readIds.has(notifId) && !dismissedIds.has(notifId),
+              };
+            });
+
+          if (isMounted) setNotificationsList(payments);
+        } catch (err) {
+          console.warn("SuperAdmin payment notifications fetch error:", err);
+          if (isMounted) setNotificationsList([]);
+        }
         return;
       }
+
+      if (isMounted) setNotificationsList([]);
 
       try {
         const readIds = new Set<string>(
@@ -414,6 +463,10 @@ export function AdminHeader({
 
     fetchPendingNotifications();
 
+    const refreshInterval = isSuperAdmin
+      ? window.setInterval(fetchPendingNotifications, 30000)
+      : null;
+
     const handleUpdate = () => {
       fetchPendingNotifications();
     };
@@ -422,6 +475,9 @@ export function AdminHeader({
     return () => {
       isMounted = false;
       window.removeEventListener("rkonekte_notification_update", handleUpdate);
+      if (refreshInterval) {
+        window.clearInterval(refreshInterval);
+      }
     };
   }, [role]);
 

@@ -232,7 +232,7 @@ export default function SuperAdminSubscriptionSettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-semibold text-[#263445] mb-1">
-              Mois gratuit initial (à l'activation)
+              Durée de la période gratuite initiale (après activation)
             </label>
             <input
               type="number"
@@ -284,6 +284,31 @@ export default function SuperAdminSubscriptionSettingsPage() {
           </div>
         </div>
       </div>
+
+      <section className="rounded-2xl border border-blue-100 bg-blue-50/70 p-5 shadow-xs">
+        <h2 className="text-sm font-bold text-[#062653]">Parcours d&apos;abonnement client</h2>
+        <p className="mt-1 text-xs text-[#475569]">
+          Chaque entreprise dispose de <strong>{settings.trialMonths} mois gratuits</strong>, à partir de l&apos;activation de son compte après inscription.
+        </p>
+        <ol className="mt-4 grid gap-3 text-xs text-[#334155] md:grid-cols-2">
+          <li className="rounded-xl bg-white p-3.5">
+            <strong className="block text-[#062653]">1. Période gratuite</strong>
+            Après activation, l&apos;entreprise utilise RKonekte gratuitement jusqu&apos;à la date d&apos;expiration affichée dans son dossier.
+          </li>
+          <li className="rounded-xl bg-white p-3.5">
+            <strong className="block text-[#062653]">2. Choix du plan et paiement</strong>
+            À l&apos;approche ou après l&apos;échéance, elle choisit un plan et un compte ci-dessous, puis transmet sa preuve depuis le portail de paiement sécurisé.
+          </li>
+          <li className="rounded-xl bg-white p-3.5">
+            <strong className="block text-[#062653]">3. Vérification Super Admin</strong>
+            La demande et la preuve apparaissent dans « Entreprises clientes » et sont envoyées à l&apos;e-mail d&apos;alerte. L&apos;entreprise reçoit aussi un récapitulatif de son plan et du montant choisi.
+          </li>
+          <li className="rounded-xl bg-white p-3.5">
+            <strong className="block text-[#062653]">4. Validation et renouvellement</strong>
+            L&apos;accès est prolongé uniquement après votre validation. Si vous validez avant l&apos;échéance, la période payée prend la suite; si vous validez après, elle commence à la date de validation.
+          </li>
+        </ol>
+      </section>
 
       {/* SECTION 2: TARIFS & REDUCTIONS */}
       <div className="bg-white rounded-2xl p-5 shadow-xs space-y-4">

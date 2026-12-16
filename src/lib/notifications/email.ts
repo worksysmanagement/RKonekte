@@ -1513,7 +1513,7 @@ export function generateSubscriptionReminderEmail(params: {
       ${plansBlock.html}
       ${accountsBlock.html ? `<p style="margin: 0 0 8px 0; font-weight: 700; color: #062653; font-size: 13px;">Comptes disponibles pour le paiement :</p>${accountsBlock.html}` : ""}
     `,
-    ctaLabel: "Choisir ma durée & envoyer ma référence",
+    ctaLabel: "Renouveler mon abonnement",
     ctaUrl: params.subscriptionUrl,
     footerText: `E-mail de rappel envoyé à ${email} pour ${company} via RKonekte.`,
   });
@@ -1536,6 +1536,66 @@ export function generateSubscriptionReminderEmail(params: {
     `RKonekte — E-mail envoyé à ${email} pour ${company}`,
   ].join("\n");
 
+  return { subject, html, text };
+}
+
+export function generateSubscriptionPaymentSubmittedConfirmationEmail(params: {
+  recipientName?: string;
+  companyName: string;
+  email: string;
+  durationMonths: number;
+  amountLabel: string;
+  paymentMethod: string;
+  paymentReference?: string | null;
+  supportEmail: string;
+  subscriptionUrl: string;
+}): { subject: string; html: string; text: string } {
+  const name = (params.recipientName || "Responsable").trim();
+  const company = (params.companyName || "Votre entreprise").trim();
+  const duration = params.durationMonths === 12 ? "12 mois (1 an)" : `${params.durationMonths} mois`;
+  const safeName = escapeEmailHtml(name);
+  const safeCompany = escapeEmailHtml(company);
+  const safeDuration = escapeEmailHtml(duration);
+  const safeAmount = escapeEmailHtml(params.amountLabel);
+  const safeMethod = escapeEmailHtml(params.paymentMethod);
+  const safeReference = escapeEmailHtml(params.paymentReference?.trim() || "Preuve jointe");
+  const safeSupportEmail = escapeEmailHtml(params.supportEmail);
+  const subject = `Demande de renouvellement reçue — ${company} | RKonekte`;
+  const html = renderTransactionalEmailLayout({
+    title: subject,
+    preheader: `Votre demande pour le plan ${duration} a bien été reçue.`,
+    companyLabel: company,
+    bodyHtml: `
+      <p style="margin: 0 0 14px 0; color: #0f172a; font-size: 15px;">Bonjour ${safeName},</p>
+      <p style="margin: 0 0 14px 0;">Nous avons reçu votre demande de renouvellement pour <strong>${safeCompany}</strong>. Votre paiement et votre preuve seront vérifiés manuellement par l'équipe RKonekte.</p>
+      <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 0 0 16px 0; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <tr><td style="padding: 12px 16px; font-size: 13px; color: #334155;">
+          <div>Plan choisi : <strong>${safeDuration}</strong></div>
+          <div style="margin-top: 4px;">Montant attendu : <strong>${safeAmount}</strong></div>
+          <div style="margin-top: 4px;">Mode de paiement : <strong>${safeMethod}</strong></div>
+          <div style="margin-top: 4px;">Référence : <strong>${safeReference}</strong></div>
+          <div style="margin-top: 8px; color: #92400e;">Votre abonnement ne sera prolongé qu'après validation manuelle. La nouvelle période commencera à la date de validation selon votre échéance actuelle.</div>
+        </td></tr>
+      </table>
+      <p style="margin: 0 0 14px 0;">Vérifiez que le plan et le montant ci-dessus sont corrects. En cas d'erreur, contactez RKonekte à <a href="mailto:${safeSupportEmail}" style="color: #ea580c; font-weight: 700;">${safeSupportEmail}</a>.</p>
+    `,
+    ctaLabel: "Consulter mon abonnement",
+    ctaUrl: params.subscriptionUrl,
+    footerText: `Confirmation envoyée à ${params.email} pour ${company} via RKonekte.`,
+  });
+  const text = [
+    `Bonjour ${name},`,
+    "",
+    `Nous avons reçu votre demande de renouvellement pour ${company}. Elle sera vérifiée manuellement par RKonekte.`,
+    `Plan choisi : ${duration}`,
+    `Montant attendu : ${params.amountLabel}`,
+    `Mode de paiement : ${params.paymentMethod}`,
+    `Référence : ${params.paymentReference?.trim() || "Preuve jointe"}`,
+    "Votre abonnement ne sera prolongé qu'après validation manuelle; la nouvelle période commencera à la date de validation selon votre échéance actuelle.",
+    `En cas d'erreur, contactez RKonekte : ${params.supportEmail}`,
+    "",
+    `Consulter mon abonnement : ${params.subscriptionUrl}`,
+  ].join("\n");
   return { subject, html, text };
 }
 
@@ -1677,7 +1737,7 @@ export function generateSuperAdminPaymentSubmittedEmail(params: {
           <td style="padding: 12px 16px; font-size: 13px; color: #334155;">
             <div>Méthode : <strong>${safeMethod}</strong></div>
             <div style="margin-top: 4px;">Durée demandée : <strong>${escapeEmailHtml(safeDuration)}</strong> (${safeAmount})</div>
-            ${params.hasProof ? `<div style="margin-top: 4px;">Preuve importée : <strong>${safeProofFile || "Fichier joint dans le panel"}</strong></div>` : ""}
+            ${params.hasProof ? `<div style="margin-top: 4px;">Preuve importée : <strong>${safeProofFile || "Fichier joint à cet e-mail et consultable dans le panel"}</strong></div>` : ""}
             ${params.paymentReference?.trim() ? `<div style="margin-top: 4px;">Référence : <strong style="font-family: monospace;">${safeRef}</strong></div>` : ""}
             ${safePayerCompany ? `<div style="margin-top: 4px;">Entreprise indiquée : <strong>${safePayerCompany}</strong></div>` : ""}
             <div style="margin-top: 4px;">Soumis par : <strong>${safeSubmitter}</strong> (${safeSubEmail})</div>
@@ -1695,7 +1755,7 @@ export function generateSuperAdminPaymentSubmittedEmail(params: {
     `L'entreprise ${params.companyName} a transmis une preuve de paiement :`,
     `- Méthode : ${params.paymentMethod}`,
     `- Durée : ${safeDuration} (${params.amountLabel})`,
-    ...(params.hasProof ? [`- Preuve jointe : ${params.proofFileName || "Disponible dans le panel SuperAdmin"}`] : []),
+    ...(params.hasProof ? [`- Preuve jointe : ${params.proofFileName || "Jointe à cet e-mail et disponible dans le panel SuperAdmin"}`] : []),
     ...(params.paymentReference?.trim() ? [`- Référence : ${params.paymentReference}`] : []),
     ...(params.payerCompanyName ? [`- Entreprise indiquée : ${params.payerCompanyName}`] : []),
     `- Soumis par : ${params.submittedByName} (${params.submittedByEmail})`,

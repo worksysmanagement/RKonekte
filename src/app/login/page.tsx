@@ -10,7 +10,6 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  Mail,
   Phone,
   MapPin,
   Users,
@@ -324,7 +323,15 @@ function AuthContent() {
         return;
       }
 
-      if (data.user?.role === "SUPER_ADMIN") {
+      const requestedDestination = searchParams.get("next");
+      const destination =
+        requestedDestination === "/admin/subscription"
+          ? requestedDestination
+          : null;
+
+      if (destination && data.user?.role === "ORGANIZATION_ADMIN") {
+        router.push(destination);
+      } else if (data.user?.role === "SUPER_ADMIN") {
         router.push("/super-admin");
       } else if (
         data.user?.role === "EMPLOYEE" ||
@@ -507,7 +514,6 @@ function AuthContent() {
             href="mailto:rkonekte509@gmail.com?subject=Contact%20RKonekte"
             className="inline-flex items-center gap-1.5 text-white hover:text-white/80 hover:underline active:scale-95 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
           >
-            <Mail className="w-3.5 h-3.5 text-[#FF7900]" />
             <span>Nous contacter</span>
           </a>
         </div>
@@ -627,37 +633,40 @@ function AuthContent() {
 
             return (
               <div className="animate-fadeIn space-y-4">
-                {/* Top header */}
-                <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                  <div className="flex items-center gap-3 min-w-0">
+                {/* Subscription status header */}
+                <div className="overflow-hidden rounded-2xl bg-white">
+                  <div className="flex items-center justify-between gap-4 px-5 py-4">
                     <img
                       src="/logo-rkonekte.png"
                       alt="RKonekte"
                       className="h-10 w-auto object-contain shrink-0"
                     />
-                    <div className="min-w-0">
-                      <div className="text-[11px] sm:text-xs text-rose-600 font-semibold">
-                        {stoppedContext.state?.isExpired && !stoppedContext.state?.serviceStopped
-                          ? "Abonnement expiré • Accès suspendu"
-                          : "Service suspendu"}{" "}
-                        {stoppedContext.state?.subscriptionExpiresAt
-                          ? `• Échéance ${formatFrDate(stoppedContext.state.subscriptionExpiresAt)}`
-                          : ""}
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => fetchStoppedContext(true)}
+                      disabled={stoppedRefreshing}
+                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-[#062653] shadow-sm transition-all hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+                      title="Vérifier si le service a été réactivé"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${stoppedRefreshing ? "animate-spin" : ""}`}
+                      />
+                      <span>Actualiser</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => fetchStoppedContext(true)}
-                    disabled={stoppedRefreshing}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#F4F6F9] hover:bg-slate-200/70 text-[11px] font-semibold text-[#062653] flex items-center gap-1 shrink-0 cursor-pointer"
-                    title="Vérifier si le service a été réactivé"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${stoppedRefreshing ? "animate-spin" : ""}`}
-                    />
-                    <span>Actualiser</span>
-                  </button>
+
+                  <div className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <h3 className="animate-pulse text-sm font-bold text-rose-600">
+                      {stoppedContext.state?.isExpired && !stoppedContext.state?.serviceStopped
+                        ? "Abonnement expiré"
+                        : "Service suspendu"}
+                    </h3>
+                    {stoppedContext.state?.subscriptionExpiresAt && (
+                      <p className="text-xs font-medium text-slate-500">
+                        Échéance le {formatFrDate(stoppedContext.state.subscriptionExpiresAt)}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* Compact 4-Step Indicator */}
@@ -1017,9 +1026,8 @@ function AuthContent() {
                                       });
                                       setStoppedPreviewOpen(true);
                                     }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white shadow-2xs text-[11px] font-semibold text-[#062653] hover:bg-slate-50 flex items-center gap-1 cursor-pointer"
+                                    className="bg-transparent px-0 py-1 text-[11px] font-bold text-[#062653] underline-offset-2 hover:text-[#FF7900] hover:underline shrink-0 cursor-pointer"
                                   >
-                                    <Eye className="w-3.5 h-3.5" />
                                     <span>Voir</span>
                                   </button>
                                   <button
@@ -1208,9 +1216,8 @@ function AuthContent() {
                                     });
                                     setStoppedPreviewOpen(true);
                                   }}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#F4F6F9] text-[11px] font-semibold text-[#062653] hover:bg-slate-200/70 flex items-center gap-1 shrink-0 cursor-pointer"
+                                  className="bg-transparent px-0 py-1 text-[11px] font-bold text-[#062653] underline-offset-2 hover:text-[#FF7900] hover:underline shrink-0 cursor-pointer"
                                 >
-                                  <Eye className="w-3.5 h-3.5 text-[#FF7900]" />
                                   <span>Voir</span>
                                 </button>
                               </div>
@@ -1727,7 +1734,6 @@ function AuthContent() {
                 href="mailto:rkonekte509@gmail.com?subject=Contact%20RKonekte"
                 className="inline-flex items-center gap-1.5 text-xs text-[#64748B] hover:text-[#062653] font-semibold transition-colors"
               >
-                <Mail className="w-3.5 h-3.5 text-[#FF7900]" />
                 <span>Nous contacter : rkonekte509@gmail.com</span>
               </a>
             </div>

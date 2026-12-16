@@ -1,4 +1,7 @@
-import { getSession, setSessionCookie } from "@/lib/auth/session";
+import {
+  getSession,
+  setSessionCookie,
+} from "@/lib/auth/session";
 import { redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { getUserById, getUserByEmail } from "@/lib/services/users";

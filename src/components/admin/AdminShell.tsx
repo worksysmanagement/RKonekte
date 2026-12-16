@@ -3,10 +3,9 @@
 import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { Clock } from "lucide-react";
 import { SidebarProvider } from "./SidebarContext";
 import { AdminHeader } from "./AdminHeader";
-import { formatFrDate, SubscriptionStateSummary } from "@/lib/utils/subscription";
+import { SubscriptionStateSummary } from "@/lib/utils/subscription";
 
 // Dynamically import AdminSidebar with ssr: false to prevent hydration mismatches
 // from server-cached AST/HMR chunks or dynamic permission states.
@@ -44,9 +43,32 @@ export function AdminShell({
   const pathname = usePathname();
   const [subscriptionSummary, setSubscriptionSummary] =
     useState<SubscriptionStateSummary | null>(initialSubscriptionSummary);
+  const [subscriptionMessage, setSubscriptionMessage] = useState("");
 
   const isSuperAdmin = role === "SUPER_ADMIN";
   const isOrgAdmin = role === "ORGANIZATION_ADMIN";
+
+  useEffect(() => {
+    if (!isOrgAdmin) return;
+    let active = true;
+
+    fetch("/api/public/subscription/message", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        const message = data?.message;
+        if (active && typeof message === "string") {
+          setSubscriptionMessage(message);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [isOrgAdmin]);
 
   // Enforce immediate ejection if expired/stopped summary ever reaches the shell
   useEffect(() => {
@@ -132,7 +154,7 @@ export function AdminShell({
       ? "Votre forfait expire aujourd'hui !"
       : `Votre abonnement se termine dans ${days} jour${days !== 1 ? "s" : ""}`;
 
-  const bannerSub = `Échéance prévue le ${formatFrDate(subscriptionSummary?.subscriptionExpiresAt)}. Veuillez contacter l'administration RKonekte pour prolonger votre accès avant l'expiration.`;
+  const bannerMessage = subscriptionMessage.trim();
 
   return (
     <SidebarProvider>
@@ -159,9 +181,17 @@ export function AdminShell({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs mt-0.5 text-red-700">
-                    {bannerSub}
-                  </p>
+                  {bannerMessage && (
+                    <p className="text-xs mt-0.5 text-red-700">
+                      {bannerMessage}
+                    </p>
+                  )}
+                  <a
+                    href="/api/admin/subscription/portal-link"
+                    className="inline-flex mt-2 items-center justify-center rounded-md bg-red-700 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
+                  >
+                    Renouveler mon abonnement
+                  </a>
                 </div>
               </div>
             </div>

@@ -30,6 +30,15 @@ export interface StoppedNoticePayload {
   isAdmin: boolean;
 }
 
+export interface SubscriptionPortalPayload {
+  purpose: "SUBSCRIPTION_PAYMENT_PORTAL";
+  organizationId: string;
+  organizationName: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+}
+
 function getSecretKey(): Uint8Array {
   const secret = process.env.SESSION_SECRET;
   if (!secret) {
@@ -161,4 +170,28 @@ export async function clearStoppedNoticeCookie(): Promise<void> {
     path: "/",
     maxAge: 0,
   });
+}
+
+export async function createSubscriptionPortalToken(
+  payload: SubscriptionPortalPayload
+): Promise<string> {
+  const secret = getSecretKey();
+  return new SignJWT({ ...payload })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("30d")
+    .sign(secret);
+}
+
+export async function verifySubscriptionPortalToken(
+  token: string
+): Promise<SubscriptionPortalPayload | null> {
+  try {
+    const secret = getSecretKey();
+    const { payload } = await jwtVerify(token, secret);
+    if ((payload as any)?.purpose !== "SUBSCRIPTION_PAYMENT_PORTAL") return null;
+    return payload as unknown as SubscriptionPortalPayload;
+  } catch (_) {
+    return null;
+  }
 }
