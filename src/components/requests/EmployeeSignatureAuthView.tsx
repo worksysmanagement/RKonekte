@@ -510,6 +510,7 @@ export function EmployeeSignatureAuthView({
         description: finalDescription,
       };
 
+      showSystemToast("Envoi du document Ã  la Direction...", "info");
       const res = await fetch("/api/admin/signature-auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

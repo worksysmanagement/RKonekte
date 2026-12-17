@@ -338,7 +338,6 @@ export default function AdminRequestsPage() {
           onClick={() => setAdminViewMode("create")}
           className="px-4 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all flex items-center gap-2 self-start cursor-pointer"
         >
-          <PlusCircle className="w-4 h-4" />
           <span>Nouvelle demande de congé</span>
         </button>
       </div>

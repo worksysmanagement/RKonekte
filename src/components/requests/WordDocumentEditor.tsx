@@ -224,7 +224,8 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
             // Si le brouillon sauvegardé correspondait à l'ancien gabarit pré-rempli, le purger
             if (
               parsed.html.includes("Matériel bureautique / Licences logicielles") ||
-              parsed.html.includes("Prestation d'assistance / Intervention technique")
+              parsed.html.includes("Prestation d'assistance / Intervention technique") ||
+              parsed.html.includes("Les fonds sollicités seront utilisés exclusivement")
             ) {
               localStorage.removeItem(storageKey);
             } else {
@@ -552,9 +553,9 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
         "Document d'autorisation"
       );
 
-      // Render high-res canvas at 2x scale
+      // Render at print-friendly resolution while keeping canvas conversion responsive.
       const canvas = await html2canvas(paperEl, {
-        scale: 2,
+        scale: 1.5,
         useCORS: true,
         logging: false,
         backgroundColor: "#ffffff",
@@ -571,7 +572,8 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
         },
       });
 
-      const imgData = canvas.toDataURL("image/png");
+      // JPEG is much smaller than PNG for a page of text and reduces encoding/upload time.
+      const imgData = canvas.toDataURL("image/jpeg", 0.9);
 
       const pdf = new jsPDF({
         orientation: "portrait",
@@ -588,14 +590,14 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
       const contentHeight = (canvas.height * availableWidth) / canvas.width;
 
       if (contentHeight <= availableHeight) {
-        pdf.addImage(imgData, "PNG", margin, margin, availableWidth, contentHeight);
+        pdf.addImage(imgData, "JPEG", margin, margin, availableWidth, contentHeight);
       } else {
         // Multi-page slicing if content is long
         let position = 0;
         let heightLeft = contentHeight;
 
         while (heightLeft > 0) {
-          pdf.addImage(imgData, "PNG", margin, margin - position, availableWidth, contentHeight);
+          pdf.addImage(imgData, "JPEG", margin, margin - position, availableWidth, contentHeight);
           heightLeft -= availableHeight;
           position += availableHeight;
           if (heightLeft > 0) {

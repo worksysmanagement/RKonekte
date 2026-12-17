@@ -238,7 +238,7 @@ export default function EmployeeRequestStatusPage() {
           className="bg-white rounded-2xl border border-slate-300 shadow-xl p-6 sm:p-10 space-y-6 max-w-4xl mx-auto print:border-none print:shadow-none print:p-0 print:m-0 print:max-w-none print:w-full print-sheet"
         >
           {/* EN-TÊTE OFFICIEL DE LA FEUILLE */}
-          <div className="pb-3 border-b border-slate-200">
+          <div className="pb-3">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 {request.organizationLogo && (
@@ -285,8 +285,8 @@ export default function EmployeeRequestStatusPage() {
               <span>I. Identification du Collaborateur (Demandeur)</span>
               <span className="text-[10px] text-slate-300 font-normal" style={{ color: "#cbd5e1" }}>Fiche Individuelle</span>
             </div>
-            <div className="border border-slate-300 border-t-0 rounded-b-lg divide-y divide-slate-200 text-xs">
-              <div className="grid grid-cols-2 divide-x divide-slate-200">
+            <div className="border border-slate-300 border-t-0 rounded-b-lg text-xs grid grid-cols-3">
+              <div className="contents">
                 <div className="p-3 bg-slate-50/40">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
                     Nom & Prénom de l'Employé
@@ -305,7 +305,7 @@ export default function EmployeeRequestStatusPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 divide-x divide-slate-200">
+              <div className="contents">
                 <div className="p-3">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
                     Département / Service
@@ -332,7 +332,7 @@ export default function EmployeeRequestStatusPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 divide-x divide-slate-200">
+              <div className="contents">
                 <div className="p-3">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
                     Téléphone de Contact (WhatsApp)
@@ -363,8 +363,8 @@ export default function EmployeeRequestStatusPage() {
               <span>II. Modalités du Congé & Période d'Absence</span>
               <span className="text-[10px] text-slate-300 font-normal" style={{ color: "#cbd5e1" }}>Dispositions Statutaires</span>
             </div>
-            <div className="border border-slate-300 border-t-0 rounded-b-lg divide-y divide-slate-200 text-xs">
-              <div className="grid grid-cols-3 divide-x divide-slate-200">
+            <div className="border border-slate-300 border-t-0 rounded-b-lg text-xs">
+              <div className="grid grid-cols-3">
                 <div className="p-3 bg-slate-50/40">
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
                     Nature / Type de Congé
@@ -425,11 +425,11 @@ export default function EmployeeRequestStatusPage() {
 
             <div
               data-pdf-signatures="true"
-              className="border border-slate-300 border-t-0 rounded-b-lg p-4 grid grid-cols-2 gap-4 text-xs"
-              style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "16px" }}
+              className="border border-slate-300 border-t-0 rounded-b-lg p-4 grid grid-cols-2 text-xs"
+              style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 0 }}
             >
               {/* À GAUCHE : SIGNATURE DE L'EMPLOYÉ */}
-              <div className="p-3.5 sm:p-4 rounded-xl border border-slate-300 bg-white flex flex-col justify-between min-h-[175px] shadow-2xs">
+              <div className="p-3.5 sm:p-4 pr-4 sm:pr-6 border-r border-slate-200 flex flex-col justify-between min-h-[175px]">
                 <div>
                   <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-1.5">
                     <span className="text-[11px] font-bold text-[#062653] flex items-center gap-1.5 shrink-0">
@@ -480,13 +480,7 @@ export default function EmployeeRequestStatusPage() {
 
               {/* À DROITE : SIGNATURE DE L'ADMINISTRATION */}
               <div
-                className={`p-3.5 sm:p-4 rounded-xl border flex flex-col justify-between min-h-[175px] ${
-                  isApproved
-                    ? "bg-emerald-50/40 border-emerald-300"
-                    : isRejected
-                    ? "bg-rose-50/40 border-rose-300"
-                    : "bg-slate-50/60 border-dashed border-slate-300"
-                }`}
+                className="p-3.5 sm:p-4 pl-4 sm:pl-6 flex flex-col justify-between min-h-[175px]"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-1.5">

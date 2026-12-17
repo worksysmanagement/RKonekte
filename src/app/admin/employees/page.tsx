@@ -493,7 +493,6 @@ export default function AdminEmployeesPage() {
           href="/admin/employees/new"
           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-2 self-start cursor-pointer"
         >
-          <Plus className="w-4 h-4" />
           Ajouter un employé
         </Link>
       </div>
@@ -1645,7 +1644,7 @@ export default function AdminEmployeesPage() {
                       {r.label}
                     </option>
                   ))}
-                </select>
+                               </select>
                 <p className="text-[10px] text-[#64748B] mt-1">
                   Définit les accès aux onglets et le niveau hiérarchique au sein de l'entreprise.
                 </p>
