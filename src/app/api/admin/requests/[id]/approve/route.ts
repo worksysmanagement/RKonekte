@@ -1,3 +1,4 @@
+import { requireSignatureRight } from "@/lib/auth/signature-rights";
 import { NextRequest, NextResponse } from "next/server";
 import { requireRequestApprover, handleApiError } from "@/lib/auth/guard";
 import { approveLeaveRequest, getLeaveRequestById } from "@/lib/services/leave-requests";
@@ -10,6 +11,7 @@ export async function POST(
   try {
     const { user, organizationId } = await requireRequestApprover();
     const { id } = await params;
+    await requireSignatureRight(organizationId, user.id, "leave");
 
     const existingReq = await getLeaveRequestById(id, organizationId);
     if (!existingReq) {

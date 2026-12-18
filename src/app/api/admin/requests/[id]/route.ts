@@ -1,8 +1,8 @@
+import { hideRequest } from "@/lib/services/request-visibility";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
   getLeaveRequestById,
-  deleteLeaveRequest,
   archiveLeaveRequestByEmployee,
 } from "@/lib/services/leave-requests";
 import { getAuditLogsForRequest } from "@/lib/services/audit";
@@ -78,15 +78,9 @@ export async function DELETE(
       });
     }
 
-    const result = await deleteLeaveRequest(id, organizationId, user.id, user.name);
-    return NextResponse.json({
-      success: true,
-      actionTaken: result.actionTaken,
-      message:
-        result.actionTaken === "ARCHIVED_FOR_ADMIN"
-          ? "Demande retirée de l'espace administration (restée approuvée pour le collaborateur)."
-          : "Demande supprimée et enregistrée comme refusée pour le collaborateur.",
-    });
+    const hidden = await hideRequest(organizationId, user.id, "LEAVE", id);
+    if (!hidden) return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
+    return NextResponse.json({ success: true, actionTaken: "HIDDEN_FOR_ME" });
   } catch (err) {
     return handleApiError(err);
   }

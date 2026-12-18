@@ -1,5 +1,9 @@
 "use client";
 
+import { useOrganizationBrand } from "@/components/admin/OrganizationBrand";
+
+import { canViewTab } from "@/lib/types/roles";
+
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -34,26 +38,12 @@ interface AdminSidebarProps {
   organizationName?: string;
 }
 
-export function AdminSidebar({ role: initialRole, organizationName }: AdminSidebarProps) {
+export function AdminSidebar({ role: initialRole, organizationName: fallbackName }: AdminSidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { isCollapsed } = useSidebar();
-  const [logo, setLogo] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const cached = localStorage.getItem("rk_company_logo");
-      if (cached) setLogo(cached);
-
-      const handler = (e: any) => {
-        if (e.detail?.logoUrl !== undefined) {
-          setLogo(e.detail.logoUrl);
-        }
-      };
-      window.addEventListener("rkonekte_organization_updated", handler);
-      return () => window.removeEventListener("rkonekte_organization_updated", handler);
-    }
-  }, []);
+  const { logoUrl: logo, name } = useOrganizationBrand();
+  const organizationName = name || fallbackName;
 
   // Helper to check active state including query params when present
   const isLinkActive = (href: string) => {
@@ -71,7 +61,8 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
       return (
         pathname === "/admin/requests" ||
         (pathname.startsWith("/admin/requests/") &&
-          !pathname.startsWith("/admin/requests/signature-auth"))
+          !pathname.startsWith("/admin/requests/signature-auth") &&
+          !pathname.startsWith("/admin/requests/salary-raise"))
       );
     }
 
@@ -145,8 +136,8 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
   const canSeeDashboard = hasPerm("dashboard", isOrgAdmin);
 
   // 1. REQUETES (Congé, Signature d'autorisation pour tous ; Attribution de salaire STRICTEMENT pour Admin)
-  const canSeeLeaves = true;
-  const canSeeSignatureAuth = true;
+  const canSeeLeaves = canViewTab(permissions?.requests, "leaves", true);
+  const canSeeSignatureAuth = canViewTab(permissions?.requests, "signature_auth", true);
   const canSeeSalaryRaise = !isEmployee && isOrgAdmin;
   const canSeeRequestsSection = hasPerm("requests", true);
 
@@ -161,8 +152,8 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
   const canSeeBranchesSection = hasPerm("branches", isOrgAdmin);
 
   // 4. OPÉRATIONS FINANCIÈRES
-  const canSeeAccounts = isOrgAdmin || Boolean(permissions?.financial_ops?.create);
-  const canSeeBankReports = isOrgAdmin || Boolean(permissions?.financial_ops?.view);
+  const canSeeAccounts = canViewTab(permissions?.financial_ops, "accounts", isOrgAdmin) && (isOrgAdmin || Boolean(permissions?.financial_ops?.create));
+  const canSeeBankReports = canViewTab(permissions?.financial_ops, "report", isOrgAdmin);
   const canSeeFinances = hasPerm("financial_ops", isOrgAdmin);
 
   // 5. RAPPORTS FINANCIERS / SAISIE DE CAISSE (Synthèse & Rapports Consolidés STRICTEMENT pour Admin)
@@ -171,7 +162,7 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
   const canSeeReports = hasPerm("financial_reports", isOrgAdmin);
 
   // 6. ÉVÉNEMENTS
-  const canSeeEvents = hasPerm("events", true);
+  const canSeeEvents = canViewTab(permissions?.events, "calendar", true);
 
   // 7. ESPACE CLIENT
   const canSeeCustomerSpace = hasPerm("customer_space", isOrgAdmin);
@@ -183,10 +174,10 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
   const canSeeAccess = hasPerm("users", isOrgAdmin);
 
   // 9. CENTRE DE NOTIFICATIONS
-  const canSeeNotifications = hasPerm("notifications", true);
+  const canSeeNotifications = canViewTab(permissions?.notifications, "center", true);
 
   // 10. ÉCHANGES ADMINISTRATIFS
-  const canSeeBroadcast = hasPerm("broadcast", isOrgAdmin);
+  const canSeeBroadcast = canViewTab(permissions?.broadcast, "exchanges", isOrgAdmin);
 
   // 11. CONFIGURATIONS
   const canSeeConfigGeneral = isOrgAdmin || Boolean(permissions?.configuration?.edit);
@@ -379,7 +370,7 @@ export function AdminSidebar({ role: initialRole, organizationName }: AdminSideb
               <img
                 src={logo}
                 alt="Logo"
-                className="max-h-7 max-w-[36px] object-contain drop-shadow-xs"
+                className="size-9 shrink-0 rounded-md bg-white p-1 object-contain"
               />
             )}
             <h2

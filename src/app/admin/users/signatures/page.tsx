@@ -24,6 +24,8 @@ export interface SignerItem {
   canSignLeaves: boolean;
   canSignSalaryRaises: boolean;
   canSignAuthorizations: boolean;
+  canSignSignatureAuth: boolean;
+  isCurrentUser: boolean;
   status: "ACTIVE" | "SUSPENDED";
   signatureUrl?: string | null;
 }
@@ -70,8 +72,9 @@ export default function SignaturesPage() {
 
   // Form states for modal
   const [selectedUserId, setSelectedUserId] = useState<string>("");
-  const [canSignLeaves, setCanSignLeaves] = useState(true);
+  const [canSignLeaves, setCanSignLeaves] = useState(false);
   const [canSignSalaryRaises, setCanSignSalaryRaises] = useState(false);
+  const [canSignSignatureAuth, setCanSignSignatureAuth] = useState(false);
   const [canSignAuthorizations, setCanSignAuthorizations] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -84,15 +87,12 @@ export default function SignaturesPage() {
       }
 
       const res = await fetch("/api/admin/signatures");
-      if (res.ok) {
-        const data = await res.json();
-        setSigners(data.signers || []);
-        if (data.availableUsers) {
-          setAvailableUsers(data.availableUsers);
-        }
-      }
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      setSigners(data.signers || []);
+      setAvailableUsers(data.availableUsers || []);
     } catch (err) {
-      console.warn("Could not fetch signatures:", err);
+      showSystemToast("Impossible de charger les habilitations.", "error");
     } finally {
       setLoading(false);
     }
@@ -102,12 +102,17 @@ export default function SignaturesPage() {
     fetchSignatures();
   }, []);
 
+  const handleSelectUser = (userId: string) => {
+    setSelectedUserId(userId);
+    setCanSignLeaves(true);
+    setCanSignSalaryRaises(true);
+    setCanSignAuthorizations(true);
+    setCanSignSignatureAuth(true);
+  };
+
   const openCreate = () => {
     setSelectedSigner(null);
-    setSelectedUserId("");
-    setCanSignLeaves(true);
-    setCanSignSalaryRaises(false);
-    setCanSignAuthorizations(false);
+    handleSelectUser("");
     setSignerModalOpen(true);
   };
 
@@ -117,11 +122,8 @@ export default function SignaturesPage() {
     setCanSignLeaves(s.canSignLeaves);
     setCanSignSalaryRaises(s.canSignSalaryRaises);
     setCanSignAuthorizations(s.canSignAuthorizations);
+    setCanSignSignatureAuth(s.canSignSignatureAuth);
     setSignerModalOpen(true);
-  };
-
-  const handleSelectUser = (userId: string) => {
-    setSelectedUserId(userId);
   };
 
   const handleSaveSigner = async (e: React.FormEvent) => {
@@ -134,9 +136,8 @@ export default function SignaturesPage() {
 
     const targetUser = availableUsers.find((u) => u.id === selectedUserId);
     const userName = selectedSigner ? selectedSigner.userName : targetUser?.name || "Utilisateur";
-    const userEmail = selectedSigner ? selectedSigner.userEmail : targetUser?.email || "";
-    const userRole = selectedSigner ? selectedSigner.role : targetUser?.role || "COLLABORATEUR";
-
+    const noRights = !canSignLeaves && !canSignSalaryRaises && !canSignAuthorizations && !canSignSignatureAuth;
+    if (noRights && !confirm(`Après l’enregistrement, ${userName} n’aura aucun droit de signature. Confirmer le retrait de tous les droits ?`)) return;
     setSaving(true);
 
     try {
@@ -145,7 +146,7 @@ export default function SignaturesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: selectedSigner ? (selectedSigner.userId || selectedSigner.id) : selectedUserId,
-          userEmail,
+          canSignSignatureAuth,
           canSignLeaves,
           canSignSalaryRaises,
           canSignAuthorizations,
@@ -159,37 +160,8 @@ export default function SignaturesPage() {
         return;
       }
 
-      if (selectedSigner) {
-        setSigners((prev) =>
-          prev.map((item) =>
-            item.id === selectedSigner.id
-              ? {
-                  ...item,
-                  canSignLeaves,
-                  canSignSalaryRaises,
-                  canSignAuthorizations,
-                }
-              : item
-          )
-        );
-        showSystemToast(`Délégation mise à jour pour ${userName}.`);
-      } else {
-        const newSigner: SignerItem = {
-          id: `sig-${Date.now()}`,
-          userId: selectedUserId,
-          userName,
-          userEmail,
-          role: userRole,
-          canSignLeaves,
-          canSignSalaryRaises,
-          canSignAuthorizations,
-          status: "ACTIVE",
-          signatureUrl: null,
-        };
-        setSigners((prev) => [...prev, newSigner]);
-        showSystemToast(`Nouveau signataire « ${userName} » habilité avec succès.`);
-      }
-
+      await fetchSignatures();
+      showSystemToast(noRights ? `${userName} n’a plus aucun droit de signature.` : `Droits de signature enregistrés pour ${userName}.`);
       setSignerModalOpen(false);
     } catch (_) {
       showSystemToast("Erreur réseau lors de l'enregistrement.", "error");
@@ -231,13 +203,14 @@ export default function SignaturesPage() {
   };
 
   const handleResetToZero = async () => {
-    if (!confirm("Voulez-vous réinitialiser cette page à zéro et retirer toutes les délégations ?")) {
+    if (!confirm("Retirer tous les droits de signature des autres comptes de cette liste ? Les comptes sans réglage personnalisé conserveront leurs droits.")) {
       return;
     }
     try {
-      await fetch("/api/admin/signatures?reset=true", { method: "DELETE" });
-      setSigners([]);
-      showSystemToast("Page réinitialisée à 0.");
+      const res = await fetch("/api/admin/signatures?reset=true", { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      await fetchSignatures();
+      showSystemToast("Droits des autres comptes de la liste retirés.");
     } catch (_) {
       showSystemToast("Erreur lors de la réinitialisation.", "error");
     }
@@ -261,14 +234,14 @@ export default function SignaturesPage() {
         </div>
 
         <div className="flex items-center gap-2 self-start">
-          {signers.length > 0 && (
+          {signers.some(s => !s.isCurrentUser) && (
             <button
               onClick={handleResetToZero}
-              title="Remettre la page à 0"
+              title="Révoquer les autres droits de la liste"
               className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Remettre à 0</span>
+              <span>Révoquer les autres droits de la liste</span>
             </button>
           )}
           <button
@@ -276,7 +249,7 @@ export default function SignaturesPage() {
             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4 text-white" />
-            <span>Habiliter un signataire</span>
+            <span>Personnaliser les droits</span>
           </button>
         </div>
       </div>
@@ -284,10 +257,10 @@ export default function SignaturesPage() {
       {/* 2. EXPLANATORY BANNER */}
       <div className="text-xs text-[#263445]">
         <span className="font-bold text-[#062653] block text-sm">
-          Signatures Numériques Sans Arrière-Plan (PNG Transparent)
+          Droits personnalisés
         </span>
         <p className="text-[#64748B] mt-0.5">
-          Chaque signataire habilité enregistre personnellement son spécimen de signature sans fond (PNG transparent) depuis son profil personnel. Lorsqu'une demande ou un bon lui est soumis, sa signature est automatiquement apposée de manière certifiée sur le document final sans carré blanc.
+          Par défaut, chaque administrateur actif a les quatre droits de signature, dans les onglets auxquels il a accès. Seuls les comptes personnalisés figurent dans cette liste.
         </p>
       </div>
 
@@ -304,10 +277,10 @@ export default function SignaturesPage() {
           </div>
           <div className="space-y-1">
             <h3 className="text-base font-bold text-[#062653]">
-              Aucun signataire habilité pour le moment
+              Aucun droit personnalisé
             </h3>
             <p className="text-xs text-[#64748B] max-w-md mx-auto leading-relaxed">
-              Aucune délégation de signature n'a encore été accordée. Cliquez sur le bouton ci-dessous pour choisir un utilisateur de votre organisation et lui conférer les droits de signature souhaités.
+              Les administrateurs bénéficient des droits par défaut.
             </p>
           </div>
           <div className="pt-2">
@@ -317,7 +290,7 @@ export default function SignaturesPage() {
               className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Habiliter un signataire</span>
+              <span>Personnaliser les droits</span>
             </button>
           </div>
         </div>
@@ -332,7 +305,8 @@ export default function SignaturesPage() {
                   <th className="px-5 py-3 text-center">Spécimen Transparent</th>
                   <th className="px-5 py-3 text-center">Congés RH</th>
                   <th className="px-5 py-3 text-center">Augmentations</th>
-                  <th className="px-5 py-3 text-center">Autorisations / Achats</th>
+                  <th className="px-5 py-3 text-center">Signature d’autorisation</th>
+                  <th className="px-5 py-3 text-center">Décaissements et achats</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
@@ -387,7 +361,7 @@ export default function SignaturesPage() {
 
                     {/* CONGÉS RH */}
                     <td className="px-5 py-3.5 text-center">
-                      {s.canSignLeaves ? (
+                      {s.canSignLeaves && s.status === "ACTIVE" ? (
                         <span className="text-emerald-600 font-bold text-xs">
                           Autorisé
                         </span>
@@ -400,7 +374,7 @@ export default function SignaturesPage() {
 
                     {/* AUGMENTATIONS */}
                     <td className="px-5 py-3.5 text-center">
-                      {s.canSignSalaryRaises ? (
+                      {s.canSignSalaryRaises && s.status === "ACTIVE" ? (
                         <span className="text-emerald-600 font-bold text-xs">
                           Autorisé
                         </span>
@@ -411,9 +385,13 @@ export default function SignaturesPage() {
                       )}
                     </td>
 
-                    {/* AUTORISATIONS / ACHATS */}
                     <td className="px-5 py-3.5 text-center">
-                      {s.canSignAuthorizations ? (
+                      {s.canSignSignatureAuth && s.status === "ACTIVE"
+                        ? <span className="font-bold text-emerald-600">Autorisé</span>
+                        : <span className="text-slate-400">Refusé</span>}
+                    </td>
+                    <td className="px-5 py-3.5 text-center">
+                      {s.canSignAuthorizations && s.status === "ACTIVE" ? (
                         <span className="text-emerald-600 font-bold text-xs">
                           Autorisé
                         </span>
@@ -426,6 +404,7 @@ export default function SignaturesPage() {
 
                     {/* ACTIONS */}
                     <td className="px-5 py-3.5 text-right">
+                      {s.isCurrentUser ? <span className="text-slate-500">Compte connecté</span> : (
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
@@ -443,6 +422,7 @@ export default function SignaturesPage() {
                           <Trash2 className="w-4 h-4 text-white shrink-0" />
                         </button>
                       </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -461,7 +441,7 @@ export default function SignaturesPage() {
         title={
           selectedSigner
             ? `Modifier les droits : ${selectedSigner.userName}`
-            : "Habiliter un nouveau signataire"
+            : "Personnaliser les droits de signature"
         }
         subtitle="Délégation de signature électronique officielle pour l'entreprise"
         icon={<FileSignature className="w-5 h-5 text-emerald-600" />}
@@ -493,11 +473,11 @@ export default function SignaturesPage() {
                 </div>
               ) : (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
-                  Aucun autre compte utilisateur trouvé. Créez d'abord un utilisateur dans « Liste des utilisateurs » pour lui attribuer des droits de signature.
+                  Aucun autre administrateur actif disponible.
                 </div>
               )}
               <span className="text-[11px] text-slate-500 mt-1 block leading-tight">
-                Seuls les comptes utilisateurs actifs de l'entreprise peuvent être habilités à signer.
+                Décochez les droits à retirer. Si vous décochez tout, ce compte ne pourra plus signer.
               </span>
             </div>
           ) : (
@@ -554,12 +534,24 @@ export default function SignaturesPage() {
             <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#F4F6F9] hover:bg-slate-200/60 cursor-pointer transition-colors">
               <input
                 type="checkbox"
+                checked={canSignSignatureAuth}
+                onChange={(e) => setCanSignSignatureAuth(e.target.checked)}
+                className="accent-[#062653] w-4 h-4 cursor-pointer"
+              />
+              <span className="font-semibold text-xs text-[#062653]">
+                Signature d’autorisation — signer les documents PDF
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#F4F6F9] hover:bg-slate-200/60 cursor-pointer transition-colors">
+              <input
+                type="checkbox"
                 checked={canSignAuthorizations}
                 onChange={(e) => setCanSignAuthorizations(e.target.checked)}
                 className="accent-[#062653] w-4 h-4 cursor-pointer"
               />
               <span className="font-semibold text-xs text-[#062653]">
-                Autorisation de signer les décaissements et achats
+                Autorisation de valider les décaissements et achats (retraits bancaires)
               </span>
             </label>
           </div>

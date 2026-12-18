@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { CheckCircle2, XCircle, AlertTriangle, FileSignature, Upload, Sparkles } from "lucide-react";
+import { useSignatureKey } from "./OrganizationBrand";
 import { processTransparentImage } from "@/lib/utils/signature";
 
 interface DecisionModalProps {
@@ -35,26 +36,10 @@ export function DecisionModal({
 
   const isApprove = type === "APPROVE";
 
-  // Load default transparent signature from localStorage on open
+  const signatureKey = useSignatureKey();
   useEffect(() => {
-    if (isOpen && typeof window !== "undefined") {
-      const userSig = localStorage.getItem("rkonekte_user_signature");
-      if (userSig) {
-        setSignatureUrl(userSig);
-      } else {
-        const signersStr = localStorage.getItem("rkonekte_signers_list");
-        if (signersStr) {
-          try {
-            const list = JSON.parse(signersStr);
-            const firstWithSig = list.find((s: any) => s.signatureUrl);
-            if (firstWithSig?.signatureUrl) {
-              setSignatureUrl(firstWithSig.signatureUrl);
-            }
-          } catch (_) {}
-        }
-      }
-    }
-  }, [isOpen]);
+    if (isOpen) setSignatureUrl(localStorage.getItem(signatureKey));
+  }, [isOpen, signatureKey]);
 
   // Canvas drawing handlers
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {

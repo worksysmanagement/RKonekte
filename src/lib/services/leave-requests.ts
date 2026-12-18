@@ -1,3 +1,4 @@
+import { hiddenRequestIds } from "./request-visibility";
 import { getDb } from "@/lib/db/client";
 import {
   leaveRequests,
@@ -312,11 +313,16 @@ export async function listLeaveRequests(
     employeeNumber?: string;
     contactEmail?: string;
     includeArchived?: boolean;
+    viewerId?: string;
   } = {},
   dbInstance?: any
 ) {
   if (!dbInstance) {
-    const all = await supabaseDb.leaveRequests.list(organizationId, options);
+    const [requests, hidden] = await Promise.all([
+      supabaseDb.leaveRequests.list(organizationId, options),
+      options.viewerId ? hiddenRequestIds(organizationId, options.viewerId, "LEAVE") : null,
+    ]);
+    const all = hidden ? requests.filter(request => !hidden.has(request.id)) : requests;
     const page = Math.max(1, options.page || 1);
     const limit = Math.min(100, Math.max(1, options.limit || 10));
     const offset = (page - 1) * limit;

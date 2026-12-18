@@ -2184,6 +2184,7 @@ export default function FinancialOperationsPage() {
               <div className="flex items-start justify-between">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
+                    {companyLogo && <img src={companyLogo} alt="" className="h-12 max-w-32 object-contain" />}
                     <span className="font-black text-lg text-[#062653] tracking-tight">
                       {companyName}
                     </span>

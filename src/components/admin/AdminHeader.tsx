@@ -1,5 +1,7 @@
 "use client";
 
+import { useNotifications } from "./NotificationContext";
+
 import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -171,7 +173,11 @@ export function AdminHeader({
   }
 
   // Real dynamic notifications (empty when no pending alerts in the system)
-  const [notificationsList, setNotificationsList] = useState<HeaderNotification[]>([]);
+  const [payments, setNotificationsList] = useState<HeaderNotification[]>([]);
+  const feed = useNotifications();
+  const notificationsList = isSuperAdmin ? payments : feed.notifications.filter(n => n.unread).map(n => ({
+    id: n.id, title: n.title, type: n.meta, time: n.timestamp, link: n.link, unread: n.unread,
+  }));
 
   useEffect(() => {
     let isMounted = true;
@@ -228,237 +234,6 @@ export function AdminHeader({
         return;
       }
 
-      if (isMounted) setNotificationsList([]);
-
-      try {
-        const readIds = new Set<string>(
-          JSON.parse(localStorage.getItem("rkonekte_read_event_notifs") || "[]")
-        );
-        const dismissedIds = new Set<string>(
-          JSON.parse(localStorage.getItem("rkonekte_dismissed_notifications") || "[]")
-        );
-
-        const [reqRes, txRes, evRes, meRes, exchRes] = await Promise.all([
-          fetch("/api/admin/requests?limit=15"),
-          fetch("/api/admin/financial-operations/transactions?limit=15").catch(() => null),
-          fetch("/api/admin/events").catch(() => null),
-          fetch("/api/auth/me", { cache: "no-store" }).catch(() => null),
-          fetch("/api/admin/exchanges/received?limit=15").catch(() => null),
-        ]);
-
-        const combined: HeaderNotification[] = [];
-
-        // Profil de l'utilisateur connecté pour exclure ses propres requêtes de ses notifications
-        let currentUserId = "";
-        let currentEmail = (userEmail || "").trim().toLowerCase();
-        let currentFullName = (userName || "").trim().toLowerCase();
-        let currentEmpNum = "";
-
-        if (meRes && meRes.ok) {
-          try {
-            const meData = await meRes.clone().json();
-            if (meData?.user) {
-              if (meData.user.id) currentUserId = String(meData.user.id).toLowerCase();
-              if (meData.user.email) currentEmail = String(meData.user.email).trim().toLowerCase();
-              if (meData.user.name) currentFullName = String(meData.user.name).trim().toLowerCase();
-              if (meData.user.employeeNumber) currentEmpNum = String(meData.user.employeeNumber).trim().toLowerCase();
-            }
-          } catch (_) {}
-        }
-
-        const isMyRequest = (r: any): boolean => {
-          // 0. Vérification par identifiant
-          if (currentUserId) {
-            if (r.employeeId && String(r.employeeId).toLowerCase() === currentUserId) return true;
-            if (r.userId && String(r.userId).toLowerCase() === currentUserId) return true;
-          }
-
-          // 1. Vérification par email (identifiant principal entre comptes)
-          const rEmail = (r.contactEmail || "").trim().toLowerCase();
-          if (rEmail && currentEmail) {
-            return rEmail === currentEmail;
-          }
-
-          // 2. Vérification par matricule employé
-          const rEmpNum = (r.employeeNumber || "").trim().toLowerCase();
-          if (rEmpNum && currentEmpNum) {
-            return rEmpNum === currentEmpNum;
-          }
-
-          // 3. Fallback uniquement si email et matricule sont absents
-          const rFullName = `${r.firstName || ""} ${r.lastName || ""}`.trim().toLowerCase();
-          const rEmpName = (r.employeeName || "").trim().toLowerCase();
-          if (currentFullName) {
-            if (rFullName && rFullName === currentFullName) return true;
-            if (rEmpName && rEmpName === currentFullName) return true;
-          }
-
-          return false;
-        };
-
-        // 1. Alertes d'abonnement (Compte à rebours J-7)
-        if (meRes && meRes.ok) {
-          try {
-            const meData = await meRes.json();
-            const summary = meData?.subscriptionSummary;
-            if (
-              role === "ORGANIZATION_ADMIN" &&
-              summary?.shouldShowCountdownBanner &&
-              !summary?.isExpired &&
-              !summary?.isAccessBlocked
-            ) {
-              const notifId = `sub-alert-${summary.subscriptionExpiresAt ?? "exp"}-${summary.daysRemaining ?? "none"}`;
-              if (!dismissedIds.has(notifId)) {
-                const title =
-                  summary.daysRemaining === 0
-                    ? "Votre plan se termine aujourd'hui (J-0)"
-                    : `Votre plan se termine dans ${summary.daysRemaining} jour${summary.daysRemaining > 1 ? "s" : ""} (J-${summary.daysRemaining})`;
-                combined.push({
-                  id: notifId,
-                  title,
-                  time: `J-${summary.daysRemaining ?? 0}`,
-                  type: "Abonnement",
-                  link: "/admin/notifications",
-                  unread: !readIds.has(notifId),
-                });
-              }
-            }
-          } catch (_) {}
-        }
-
-        // 2. Demandes de congé (Nouvelles soumissions & suivi)
-        if (reqRes && reqRes.ok) {
-          try {
-            const data = await reqRes.json();
-            const rawRequests = Array.isArray(data?.items)
-              ? data.items
-              : Array.isArray(data?.requests)
-              ? data.requests
-              : [];
-
-            rawRequests
-              .filter((r: any) => {
-                if (r.decisionComment?.includes("[ADMIN_ARCHIVED]")) return false;
-                // Exclure les requêtes effectuées par le compte de l'utilisateur connecté
-                if (isMyRequest(r)) return false;
-                return true;
-              })
-              .slice(0, 8)
-              .forEach((r: any) => {
-                const empName =
-                  r.employeeName ||
-                  `${r.firstName || ""} ${r.lastName || ""}`.trim() ||
-                  "Employé";
-                const notifId = `leave-${r.id}`;
-                if (dismissedIds.has(notifId)) return;
-                const isPending = r.status === "PENDING";
-                combined.push({
-                  id: notifId,
-                  title: `Demande de congé — ${empName}`,
-                  time: r.createdAt
-                    ? new Date(r.createdAt).toLocaleDateString("fr-FR")
-                    : r.submittedAt
-                    ? new Date(r.submittedAt).toLocaleDateString("fr-FR")
-                    : "Récent",
-                  type: isPending ? "En attente" : r.status === "APPROVED" ? "Approuvée" : "Refusée",
-                  link: "/admin/requests",
-                  unread: isPending && !readIds.has(notifId),
-                });
-              });
-          } catch (_) {}
-        }
-
-        // 3. Opérations Financières (Chaque dépôt et retrait effectué)
-        if (txRes && txRes.ok) {
-          try {
-            const txData = await txRes.json();
-            const txList = Array.isArray(txData?.transactions) ? txData.transactions : [];
-            txList.slice(0, 8).forEach((t: any) => {
-              const isDeposit = t.type === "DEPOSIT";
-              const sign = isDeposit ? "+" : "-";
-              const notifId = `tx-${t.id}`;
-              if (dismissedIds.has(notifId)) return;
-              const amountStr = `${sign}${Number(t.amount || 0).toLocaleString("fr-FR")} ${t.currency || "HTG"}`;
-              combined.push({
-                id: notifId,
-                title: `${isDeposit ? "Dépôt" : "Retrait"} effectué — ${amountStr}`,
-                time: t.date
-                  ? new Date(t.date).toLocaleDateString("fr-FR")
-                  : t.createdAt
-                  ? new Date(t.createdAt).toLocaleDateString("fr-FR")
-                  : "Récent",
-                type: isDeposit ? "Dépôt bancaire" : "Retrait bancaire",
-                link: "/admin/financial-operations",
-                unread: !readIds.has(notifId),
-              });
-            });
-          } catch (_) {}
-        }
-
-        // 4. Événements et planifications officielles
-        if (evRes && evRes.ok) {
-          try {
-            const evData = await evRes.json();
-            const alertEvents = (Array.isArray(evData?.events) ? evData.events : [])
-              .filter((ev: any) => !ev.isPersonal && ev.notifyImmediate !== false)
-              .slice(0, 5);
-
-            alertEvents.forEach((ev: any) => {
-              const notifId = `ev-${ev.id}`;
-              combined.push({
-                id: notifId,
-                title: `Planification — ${ev.title}`,
-                time: ev.date || "À venir",
-                type: ev.audienceTargetName || "Administration",
-                link: "/admin/events",
-                unread: !readIds.has(notifId),
-              });
-            });
-          } catch (_) {}
-        }
-
-        // 5. Échanges administratifs (Documents reçus)
-        if (exchRes && exchRes.ok) {
-          try {
-            const exchData = await exchRes.json();
-            const docs = Array.isArray(exchData?.documents) ? exchData.documents : [];
-            docs.slice(0, 8).forEach((d: any) => {
-              const notifId = `exch-${d.recipientRecordId}`;
-              if (dismissedIds.has(notifId)) return;
-              const formattedDate = d.createdAt
-                ? new Date(d.createdAt).toLocaleDateString("fr-FR", {
-                    day: "2-digit",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "Récent";
-              const isUnread = d.status !== "VIEWED";
-              combined.push({
-                id: notifId,
-                title: `Document reçu — ${d.fileName}`,
-                time: formattedDate,
-                type: isUnread ? "Nouveau document" : "Échanges administratifs",
-                link: `/admin/exchanges?docId=${d.documentId}`,
-                unread: isUnread && !readIds.has(notifId),
-              });
-            });
-          } catch (_) {}
-        }
-
-        // Tri : Non lues en priorité
-        combined.sort((a, b) => {
-          if (a.unread && !b.unread) return -1;
-          if (!a.unread && b.unread) return 1;
-          return 0;
-        });
-
-        if (isMounted) {
-          setNotificationsList(combined);
-        }
-      } catch (err) {
-        console.warn("Notifications fetch error:", err);
-      }
     }
 
     fetchPendingNotifications();
@@ -497,6 +272,7 @@ export function AdminHeader({
   };
 
   const markAllAsRead = () => {
+    if (!isSuperAdmin) return feed.markAllAsRead();
     try {
       const existing = new Set<string>(
         JSON.parse(localStorage.getItem("rkonekte_read_event_notifs") || "[]")
@@ -615,9 +391,12 @@ export function AdminHeader({
       {/* 2. RIGHT SECTION: Notifications & User Profile */}
       <div className="flex items-center gap-4">
         {/* Notifications Button & Dropdown */}
-        <div className="relative" ref={notifRef}>
+        {(isSuperAdmin || feed.enabled) && <div className="relative" ref={notifRef}>
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
+            onClick={() => {
+              if (!showNotifications && !isSuperAdmin) feed.refresh();
+              setShowNotifications(!showNotifications);
+            }}
             className="p-2 text-[#64748B] hover:text-[#062653] hover:bg-[#F4F6F9] rounded-lg transition-colors relative cursor-pointer"
             title="Notifications"
             aria-label="Notifications"
@@ -662,15 +441,18 @@ export function AdminHeader({
                     <div className="w-10 h-10 mx-auto rounded-full bg-[#F4F6F9] flex items-center justify-center text-[#64748B] mb-2.5">
                       <Bell className="w-5 h-5 text-slate-400" />
                     </div>
-                    <p className="text-xs font-bold text-[#062653]">Aucune notification</p>
+                    <p className="text-xs font-bold text-[#062653]">{isSuperAdmin ? "Aucune notification" : "Aucune notification non lue"}</p>
                     <p className="text-[11px] text-[#64748B] mt-0.5">Toutes vos alertes sont à jour.</p>
                   </div>
                 ) : (
-                  notificationsList.map((n) => (
+                  notificationsList.slice(0, 50).map((n) => (
                     <Link
                       key={n.id}
                       href={n.link}
-                      onClick={() => setShowNotifications(false)}
+                      onClick={() => {
+                        if (!isSuperAdmin) feed.markSingleAsRead(n.id);
+                        setShowNotifications(false);
+                      }}
                       className={`block p-2.5 rounded-lg transition-colors ${
                         n.unread
                           ? "bg-[#FFF4EB] hover:bg-[#FFEADA]"
@@ -682,7 +464,7 @@ export function AdminHeader({
                         <span className="text-[10px] text-[#64748B]">{n.time}</span>
                       </div>
                       <div className="text-[11px] text-[#64748B] mt-0.5 flex items-center justify-between">
-                        <span>Type : {n.type}</span>
+                        <span className="min-w-0 truncate pr-2">{n.type}</span>
                         <span className="text-[10px] font-semibold text-[#FF7900] flex items-center gap-1">
                           Consulter <ExternalLink className="w-3 h-3" />
                         </span>
@@ -705,7 +487,7 @@ export function AdminHeader({
               )}
             </div>
           )}
-        </div>
+        </div>}
 
         {/* User Profile Info */}
         <div className="flex items-center gap-3 pl-3 border-l border-[#DCE2EA]">

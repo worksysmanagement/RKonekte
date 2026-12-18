@@ -512,20 +512,19 @@ export async function listReceivedDocuments(
         const { data: recpRows, error } = await supabase
           .from("administrative_document_recipients")
           .select(
-            "id, document_id, organization_id, status, delivered_at, viewed_at, created_at, administrative_documents(*)"
+            "*, administrative_documents(file_name, file_type, file_extension, file_size, sender_user_id, sender_name, sender_email)"
           )
           .eq("organization_id", organizationId)
           .eq("recipient_user_id", recipientUserId)
-          .eq("is_archived", false)
           .order("created_at", { ascending: false });
 
         if (!error && Array.isArray(recpRows) && recpRows.length > 0) {
           const items: ReceivedDocumentItem[] = [];
           for (const row of recpRows) {
             const doc = row.administrative_documents as any;
-            if (!doc) continue;
+            if (!doc || row.is_archived) continue;
 
-            if (options?.unreadOnly && row.status === "VIEWED") continue;
+            if (options?.unreadOnly && (row.status === "VIEWED" || row.viewed_at != null)) continue;
             if (options?.search) {
               const q = options.search.toLowerCase().trim();
               const match =
@@ -586,7 +585,7 @@ export async function listReceivedDocuments(
     const doc = docMap.get(r.documentId);
     if (!doc) continue;
 
-    if (options?.unreadOnly && r.status === "VIEWED") continue;
+    if (options?.unreadOnly && (r.status === "VIEWED" || r.viewedAt != null)) continue;
     if (options?.search) {
       const q = options.search.toLowerCase().trim();
       const match =
@@ -860,6 +859,7 @@ export async function getDocumentByIdAndAuthorize(
           .from("administrative_document_recipients")
           .select("*")
           .eq("document_id", documentId)
+          .eq("organization_id", organizationId)
           .eq("recipient_user_id", userId)
           .maybeSingle();
 
@@ -949,18 +949,14 @@ export async function markDocumentAsViewed(
     })
     .where(eq(administrativeDocumentRecipients.id, recipientRecord.id));
 
-  // Update in Supabase
   if (supabase) {
-    try {
-      await supabase
-        .from("administrative_document_recipients")
-        .update({
-          status: "VIEWED",
-          viewed_at: now,
-          updated_at: now,
-        })
-        .eq("id", recipientRecord.id);
-    } catch (_) {}
+    const { error } = await supabase
+      .from("administrative_document_recipients")
+      .update({ status: "VIEWED", viewed_at: now })
+      .eq("organization_id", organizationId)
+      .eq("recipient_user_id", recipientUserId)
+      .eq("id", recipientRecord.id);
+    if (error) throw new Error("Consultation non enregistrée sur le serveur.");
   }
 
   return { success: true, viewedAt: now };

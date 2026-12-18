@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import { getOrganizationById, updateOrganizationPreferences } from "@/lib/services/organizations";
+import { resolveTabPermissions } from "@/lib/services/tab-permissions";
 import { normalizeMatriculeFormat } from "@/lib/utils/matricule";
 
 export async function GET(req: NextRequest) {
@@ -39,8 +40,22 @@ export async function GET(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
-    const { organizationId } = await requireTenantUser();
+    const { organizationId, user } = await requireTenantUser();
     const body = await req.json();
+    if (body.organizationId !== undefined && body.organizationId !== organizationId) {
+      return NextResponse.json({ error: "Entreprise différente de la session active." }, { status: 403 });
+    }
+    if (body.logoUrl !== undefined) {
+      const { role, permissions } = await resolveTabPermissions(user, true);
+      if (role !== "ORGANIZATION_ADMIN" || permissions?.configuration?.view === false ||
+          permissions?.configuration?.edit === false) {
+        return NextResponse.json({ error: "Modification du logo non autorisée." }, { status: 403 });
+      }
+      if (body.logoUrl !== null && (typeof body.logoUrl !== "string" || body.logoUrl.length > 1600000 ||
+          !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(body.logoUrl))) {
+        return NextResponse.json({ error: "Logo PNG invalide ou trop volumineux." }, { status: 400 });
+      }
+    }
 
     if (body.name !== undefined && !body.name.trim()) {
       return NextResponse.json(

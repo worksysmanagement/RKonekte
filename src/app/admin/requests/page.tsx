@@ -266,11 +266,8 @@ export default function AdminRequestsPage() {
     }
   };
 
-  const handleDelete = async (id: string, requestNumber: string, status?: string) => {
-    const isApproved = status === "APPROVED";
-    const confirmMessage = isApproved
-      ? `Êtes-vous sûr de vouloir retirer la demande approuvée N° ${requestNumber} de votre espace d'administration pour libérer votre espace ?\n\nRemarque importante : Elle ne sera PAS supprimée pour le collaborateur et restera APPROUVÉE et certifiée dans son dossier.`
-      : `Êtes-vous sûr de vouloir supprimer la demande N° ${requestNumber} ?\nElle sera enregistrée comme REFUSÉE pour le collaborateur.`;
+  const handleDelete = async (id: string, requestNumber: string) => {
+    const confirmMessage = `Retirer la demande N° ${requestNumber} de votre compte uniquement ? Son statut et sa visibilité pour les autres comptes resteront inchangés.`;
 
     if (!confirm(confirmMessage)) {
       return;
@@ -285,11 +282,7 @@ export default function AdminRequestsPage() {
       }
       setRequests((prev) => prev.filter((r) => r.id !== id));
       setTotal((prev) => Math.max(0, prev - 1));
-      showSystemToast(
-        isApproved
-          ? `La demande approuvée N° ${requestNumber} a été retirée de l'administration (reste validée pour le collaborateur).`
-          : `La demande N° ${requestNumber} a été supprimée (enregistrée comme refusée pour le collaborateur).`
-      );
+      showSystemToast(`Demande N° ${requestNumber} retirée de votre compte uniquement.`);
       if (typeof window !== "undefined") {
         try {
           localStorage.setItem("rkonekte_leave_request_last_sync", `${id}:${Date.now()}`);
@@ -491,14 +484,10 @@ export default function AdminRequestsPage() {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => handleDelete(req.id, req.requestNumber, req.status)}
+                          onClick={() => handleDelete(req.id, req.requestNumber)}
                           disabled={deletingId === req.id}
                           className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer disabled:opacity-50"
-                          title={
-                            req.status === "APPROVED"
-                              ? "Retirer de l'espace administration (reste approuvée pour le collaborateur)"
-                              : "Supprimer la demande"
-                          }
+                          title="Retirer de mon compte uniquement"
                         >
                           <Trash2 className="w-4 h-4 text-white shrink-0" />
                         </button>

@@ -1,5 +1,9 @@
 "use client";
 
+import { checkSignature } from "@/lib/utils/check-signature";
+
+import { useOrganizationBrand, useSignatureKey } from "@/components/admin/OrganizationBrand";
+
 import React, { useState, useEffect, useRef } from "react";
 import {
   PlusCircle,
@@ -42,6 +46,7 @@ import { stampSignatureOnPdf } from "@/lib/utils/stamp-pdf";
 
 interface SignatureAuthRequest {
   id: string;
+  applicantUserId?: string;
   applicantName: string;
   applicantRole: string;
   employeeNumber?: string;
@@ -96,6 +101,9 @@ export default function SignatureAuthRequestsPage() {
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [adminViewMode, setAdminViewMode] = useState<"list" | "create">("list");
   const [userProfile, setUserProfile] = useState<any>(null);
+  const { logoUrl: companyLogo, userId } = useOrganizationBrand();
+  const signatureKey = useSignatureKey();
+  const [previewSigner, setPreviewSigner] = useState<string | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<SignatureAuthRequest | null>(null);
   const [isModalMaximized, setIsModalMaximized] = useState(true);
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
@@ -153,6 +161,48 @@ export default function SignatureAuthRequestsPage() {
     setSignaturePosition({ x: clampedX, y: clampedY });
   };
 
+  const preparedPdf = useRef<{
+    request: SignatureAuthRequest;
+    expires: number;
+    promise: Promise<string>;
+  } | null>(null);
+
+  function preparePdf(request: SignatureAuthRequest) {
+    if (request.pdfUrl) return Promise.resolve(request.pdfUrl);
+    const cached = preparedPdf.current;
+    if (cached?.request === request && cached.expires > Date.now()) return cached.promise;
+
+    const promise = fetch(`/api/admin/signature-auth/${encodeURIComponent(request.id)}`, {
+      cache: "no-store",
+    }).then(async (response) => {
+      const result = await response.json();
+      if (!response.ok || !result.pdfUrl) {
+        throw new Error(result.error || "Le document PDF est indisponible.");
+      }
+      return result.pdfUrl as string;
+    });
+    preparedPdf.current = { request, expires: Date.now() + 30000, promise };
+    // Un échec au survol doit permettre une nouvelle tentative au clic.
+    promise.catch(() => {
+      if (preparedPdf.current?.promise === promise) preparedPdf.current = null;
+    });
+    return promise;
+  }
+
+  useEffect(() => {
+    if (!selectedRequest || selectedRequest.pdfUrl) return;
+    let active = true;
+    preparePdf(selectedRequest).then((pdfUrl) => {
+      if (active) setSelectedRequest(current =>
+        current === selectedRequest ? { ...current, pdfUrl } : current
+      );
+    }).catch((error) => {
+      if (!active) return;
+      setSelectedRequest(current => current === selectedRequest ? null : current);
+      showSystemToast(error instanceof Error ? error.message : "Impossible de charger le document PDF.", "error");
+    });
+    return () => { active = false; };
+  }, [selectedRequest]);
   // URL Blob pour affichage fiable du PDF en haute résolution dans l'iframe (évite le blanc des data URLs)
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
 
@@ -277,7 +327,7 @@ export default function SignatureAuthRequestsPage() {
 
     // Load registered user signature if available (exclude sample/mock signature)
     try {
-      const userSig = localStorage.getItem("rkonekte_user_signature");
+      const userSig = localStorage.getItem(signatureKey);
       if (userSig && !userSig.includes("M20,65 C45,15 75,80")) {
         setAdminSignature(userSig);
       } else {
@@ -325,7 +375,7 @@ export default function SignatureAuthRequestsPage() {
         const cleanSig = await processTransparentImage(rawData);
         setAdminSignature(cleanSig);
         try {
-          localStorage.setItem("rkonekte_user_signature", cleanSig);
+          localStorage.setItem(signatureKey, cleanSig);
         } catch (_) {}
         showSystemToast("Signature officielle téléversée avec succès !");
       }
@@ -355,6 +405,15 @@ export default function SignatureAuthRequestsPage() {
 
   // Admin approves and affixes their official signature directly onto the document sheet
   const handleApproveWithSignature = async (id: string) => {
+    if (!(await checkSignature("authorization"))) {
+      setPreviewSigner(null);
+      return;
+    }
+    if (previewSigner !== id) {
+      setPreviewSigner(id);
+      showSystemToast("Habilitation confirmée. Vérifiez votre signature avant de valider.", "info");
+      return;
+    }
     if (!adminSignature) {
       showSystemToast("Veuillez d'abord téléverser votre signature officielle avant d'approuver.", "error");
       return;
@@ -370,8 +429,15 @@ export default function SignatureAuthRequestsPage() {
     // Incruster physiquement et définitivement la signature sur la feuille du document PDF
     let finalPdfUrl = selectedRequest.pdfUrl;
     try {
+      let source: string | Uint8Array = finalPdfUrl;
+      if (/^https?:/.test(finalPdfUrl)) {
+        const response = await fetch(finalPdfUrl);
+        if (!response.ok) throw new Error("PDF indisponible.");
+        source = new Uint8Array(await response.arrayBuffer());
+      }
       finalPdfUrl = await stampSignatureOnPdf({
-        pdfDataUrlOrBytes: finalPdfUrl,
+        pdfDataUrlOrBytes: source,
+        companyLogo,
         signatureDataUrl: adminSignature,
         signerName: signer,
         signerRole: role,
@@ -449,6 +515,10 @@ export default function SignatureAuthRequestsPage() {
   };
 
   const handleRejectDecision = async (id: string) => {
+    if (!(await checkSignature("authorization"))) {
+      setPreviewSigner(null);
+      return;
+    }
     const signer = currentUserName || "Direction Générale";
 
     try {
@@ -488,7 +558,7 @@ export default function SignatureAuthRequestsPage() {
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Êtes-vous sûr de vouloir supprimer définitivement la demande d'autorisation pour ${name} (${id}) ?`)) {
+    if (!confirm(`Retirer la demande de ${name} (${id}) de votre compte uniquement ? Les autres comptes y auront toujours accès.`)) {
       return;
     }
 
@@ -515,11 +585,12 @@ export default function SignatureAuthRequestsPage() {
     if (selectedRequest && selectedRequest.id === id) {
       setSelectedRequest(null);
     }
-    notifySignatureSync(id, "DELETED");
-    showSystemToast(`La demande ${id} a été supprimée définitivement de la base de données.`);
+    notifySignatureSync(id, "HIDDEN_FOR_ME");
+    showSystemToast(`La demande ${id} a été retirée de votre compte uniquement.`);
   };
 
   const isOwnSignatureRequest = (r: SignatureAuthRequest) => {
+    if (r.applicantUserId) return r.applicantUserId === userId;
     const myEmpNum = (userProfile?.employeeNumber || "").toLowerCase().trim();
     const reqEmpNum = (r.employeeNumber || "").toLowerCase().trim();
     if (myEmpNum && reqEmpNum) {
@@ -783,40 +854,25 @@ export default function SignatureAuthRequestsPage() {
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          onClick={async () => {
-                            let requestToOpen = req;
-                            if (!req.pdfUrl) {
-                              try {
-                                const response = await fetch(`/api/admin/signature-auth/${encodeURIComponent(req.id)}`, {
-                                  cache: "no-store",
-                                });
-                                const result = await response.json();
-                                if (!response.ok || !result.pdfUrl) {
-                                  throw new Error(result.error || "Le document PDF est indisponible.");
-                                }
-                                requestToOpen = { ...req, pdfUrl: result.pdfUrl };
-                              } catch (error) {
-                                showSystemToast(
-                                  error instanceof Error ? error.message : "Impossible de charger le document PDF.",
-                                  "error"
-                                );
-                                return;
-                              }
-                            }
-                            setSelectedRequest(requestToOpen);
+                          onMouseEnter={() => preparePdf(req)}
+                          onFocus={() => preparePdf(req)}
+                          onClick={() => {
+                            setPreviewBlobUrl(null);
+                            setSelectedRequest(req);
                             setIsModalMaximized(true);
+                            setPreviewSigner(null);
                           }}
                           className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95 ${
                             req.status === "PENDING"
                               ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                               : "bg-[#062653] hover:bg-[#031B3A] text-white"
                           }`}
-                          title="Examiner le document et y apposer sa signature"
+                          title="Consulter le document"
                         >
                           {req.status === "PENDING" ? (
                             <>
-                              <FileSignature className="w-3.5 h-3.5" />
-                              <span>Examiner & Signer</span>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Examiner</span>
                             </>
                           ) : (
                             <>
@@ -831,7 +887,7 @@ export default function SignatureAuthRequestsPage() {
                           type="button"
                           onClick={() => handleDelete(req.id, req.applicantName)}
                           className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 active:bg-red-700 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
-                          title="Supprimer définitivement cette demande"
+                          title="Retirer de mon compte uniquement"
                         >
                           <Trash2 className="w-4 h-4 text-white shrink-0" />
                         </button>
@@ -933,6 +989,7 @@ export default function SignatureAuthRequestsPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      disabled={!selectedRequest.pdfUrl}
                       onClick={() =>
                         openPdfFullscreen(
                           selectedRequest.pdfUrl!,
@@ -947,6 +1004,7 @@ export default function SignatureAuthRequestsPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={!selectedRequest.pdfUrl}
                       onClick={() =>
                         printPdfDocument(
                           selectedRequest.pdfUrl!,
@@ -961,6 +1019,7 @@ export default function SignatureAuthRequestsPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={!selectedRequest.pdfUrl}
                       onClick={() =>
                         downloadPdfDocument(
                           selectedRequest.pdfUrl!,
@@ -988,7 +1047,7 @@ export default function SignatureAuthRequestsPage() {
                 >
                   <div
                     ref={documentContainerRef}
-                    onClick={selectedRequest.status === "PENDING" ? handleSheetClick : undefined}
+                    onClick={previewBlobUrl && selectedRequest.status === "PENDING" ? handleSheetClick : undefined}
                     className={`relative mx-auto bg-white rounded-xl shadow-xl w-full overflow-hidden transition-all ${
                       isModalMaximized ? "max-w-[860px]" : "max-w-[780px]"
                     }`}
@@ -1003,14 +1062,14 @@ export default function SignatureAuthRequestsPage() {
                         title={selectedRequest.pdfFileName}
                       />
                     ) : (
-                      <div className="flex flex-col items-center justify-center h-full min-h-[400px] text-slate-400 gap-2">
+                      <div className="flex flex-col items-center justify-center h-[40vh] text-slate-400 gap-2">
                         <Clock className="w-6 h-6 animate-spin text-slate-400" />
                         <span className="text-xs">Chargement du document PDF...</span>
                       </div>
                     )}
 
                     {/* Signature automatiquement positionnée dans le cadre officiel de l'Administration */}
-                    {selectedRequest.status === "PENDING" && adminSignature && !isOwnSignatureRequest(selectedRequest) && (
+                    {selectedRequest.status === "PENDING" && previewSigner === selectedRequest.id && previewBlobUrl && adminSignature && !isOwnSignatureRequest(selectedRequest) && (
                       <div
                         style={{
                           left: `${signaturePosition.x}%`,
@@ -1044,7 +1103,7 @@ export default function SignatureAuthRequestsPage() {
 
               {/* 3. Cadre d'apposition de la signature officielle ("et d'y placer sa signature") */}
               <div className="border-t border-slate-100 pt-4">
-                {selectedRequest.status === "PENDING" ? (
+                {!selectedRequest.pdfUrl ? null : selectedRequest.status === "PENDING" ? (
                   isOwnSignatureRequest(selectedRequest) ? (
                     <div className="bg-amber-50/80 border border-amber-200 p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
@@ -1067,7 +1126,10 @@ export default function SignatureAuthRequestsPage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="bg-emerald-50/70 p-5 rounded-2xl space-y-4">
+                    <div className="bg-slate-50 p-5 rounded-2xl space-y-4">
+                      {previewSigner === selectedRequest.id && (
+                      <>
+
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
@@ -1076,8 +1138,8 @@ export default function SignatureAuthRequestsPage() {
                           </div>
                           <p className="text-xs text-emerald-800 mt-0.5">
                             {adminSignature
-                              ? "Votre signature est automatiquement placée dans le cadre officiel de la feuille. Vous avez uniquement à cliquer sur Approuver."
-                              : "Aucune signature n'est enregistrée. Veuillez téléverser votre signature ci-dessous pour débloquer le bouton d'approbation."}
+                              ? "Seuls les comptes habilités peuvent signer ce document."
+                              : "Aucune signature n'est enregistrée. Veuillez téléverser votre signature ci-dessous avant de signer."}
                           </p>
                         </div>
 
@@ -1153,7 +1215,7 @@ export default function SignatureAuthRequestsPage() {
                               onClick={() => {
                                 setAdminSignature(null);
                                 try {
-                                  localStorage.removeItem("rkonekte_user_signature");
+                                  localStorage.removeItem(signatureKey);
                                 } catch (_) {}
                               }}
                               className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold rounded-lg transition-all cursor-pointer"
@@ -1183,18 +1245,21 @@ export default function SignatureAuthRequestsPage() {
                       )}
                     </div>
 
-                    {/* Boutons d'Action : Refuser en ROUGE, Approuver en VERT ÉMERAUDE (cliquable UNIQUEMENT après upload) */}
+                      </>
+                      )}
                     <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
                       <div className="text-xs">
-                        {!adminSignature ? (
+                        {previewSigner !== selectedRequest.id ? (
+                          <span className="text-slate-600">Vos droits seront vérifiés avant toute décision.</span>
+                        ) : !adminSignature ? (
                           <span className="text-amber-800 font-semibold flex items-center gap-1.5 bg-amber-50 px-3 py-1.5 rounded-lg">
                             <Clock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                            <span>Bouton d'approbation verrouillé : téléversez votre signature ci-dessus pour l'activer.</span>
+                            <span>Une signature est requise pour approuver.</span>
                           </span>
                         ) : (
                           <span className="text-emerald-800 font-semibold flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-lg shadow-2xs">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                            <span>Signature automatiquement placée dans le cadre. Cliquez ci-contre pour approuver !</span>
+                            <span>Votre habilitation sera vérifiée avant la signature.</span>
                           </span>
                         )}
                       </div>
@@ -1210,21 +1275,11 @@ export default function SignatureAuthRequestsPage() {
 
                         <button
                           type="button"
-                          disabled={!adminSignature}
-                          onClick={() => adminSignature && handleApproveWithSignature(selectedRequest.id)}
-                          className={`px-6 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center gap-2 select-none ${
-                            adminSignature
-                              ? "bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white shadow-lg shadow-emerald-600/20 cursor-pointer active:scale-95"
-                              : "bg-slate-200 text-slate-400 cursor-not-allowed opacity-50 shadow-none pointer-events-none"
-                          }`}
-                          title={
-                            adminSignature
-                              ? "Approuver et apposer ma signature officielle"
-                              : "Bouton incliquable : aucune signature téléversée"
-                          }
+                          onClick={() => handleApproveWithSignature(selectedRequest.id)}
+                          className="px-6 py-2.5 text-xs font-bold rounded-xl flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                         >
                           <ShieldCheck className="w-4 h-4 text-white" />
-                          <span>Approuver et apposer ma signature</span>
+                          <span>{previewSigner === selectedRequest.id ? "Approuver et apposer ma signature" : "Signer"}</span>
                         </button>
                       </div>
                     </div>

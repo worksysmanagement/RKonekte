@@ -508,11 +508,14 @@ function ExchangesContent() {
     }
   }, [activeTab, unreadOnly]);
 
+  const openedDocument = React.useRef<string | null>(null);
   // Handle deep-link from email notification
   useEffect(() => {
-    if (deepLinkedDocId && receivedDocs.length > 0) {
+    if (!deepLinkedDocId) openedDocument.current = null;
+    if (deepLinkedDocId && openedDocument.current !== deepLinkedDocId && receivedDocs.length > 0) {
       const targetDoc = receivedDocs.find((d) => d.documentId === deepLinkedDocId);
       if (targetDoc) {
+        openedDocument.current = deepLinkedDocId;
         setActiveTab("received");
         handleOpenPreview(targetDoc.documentId, targetDoc.fileName, targetDoc.fileExtension, targetDoc.fileType);
       }
@@ -623,35 +626,30 @@ function ExchangesContent() {
       type,
     });
 
-    // Fire view ack in background
-    try {
-      await fetch(`/api/admin/exchanges/documents/${encodeURIComponent(docId)}/view`, {
-        method: "POST",
-      });
-      // Refresh local unread badge
-      setReceivedDocs((prev) =>
-        prev.map((d) =>
-          d.documentId === docId ? { ...d, isUnread: false, status: "VIEWED", viewedAt: Date.now() } : d
-        )
-      );
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("rkonekte_notification_update"));
-      }
-    } catch (_) {}
+    await acknowledgeDocument(docId);
   };
 
-  // Download document
-  const handleDownload = (docId: string) => {
-    window.open(`/api/admin/exchanges/documents/${encodeURIComponent(docId)}/download`, "_blank");
-    // Update local status to viewed
-    setReceivedDocs((prev) =>
-      prev.map((d) =>
-        d.documentId === docId ? { ...d, isUnread: false, status: "VIEWED", viewedAt: Date.now() } : d
-      )
-    );
-    if (typeof window !== "undefined") {
+  const acknowledgeDocument = async (docId: string) => {
+    const received = receivedDocs.find(d => d.documentId === docId);
+    if (!received || received.status === "VIEWED") return;
+    try {
+      const response = await fetch(`/api/admin/exchanges/documents/${encodeURIComponent(docId)}/view`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error();
+      const { viewedAt } = await response.json();
+      setReceivedDocs(prev => prev.map(d =>
+        d.documentId === docId ? { ...d, isUnread: false, status: "VIEWED", viewedAt } : d
+      ));
       window.dispatchEvent(new Event("rkonekte_notification_update"));
+    } catch {
+      showSystemToast("Impossible de confirmer la consultation du document.", "error");
     }
+  };
+
+  const handleDownload = (docId: string) => {
+    const tab = window.open(`/api/admin/exchanges/documents/${encodeURIComponent(docId)}/download`, "_blank");
+    if (tab) void acknowledgeDocument(docId);
   };
 
   // Resend email notification directly for a single document

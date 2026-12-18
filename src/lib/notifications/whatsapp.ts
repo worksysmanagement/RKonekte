@@ -118,9 +118,7 @@ export async function sendWhatsAppMessage({
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
 
   if (!accessToken || !phoneNumberId || accessToken.startsWith("EAAG...")) {
-    // Cloud API not configured, fallback to simulation mode
-    console.log(`[WHATSAPP LINK READY] To: ${toPhone}\nBody:\n${messageText}`);
-    return { success: true, messageId: `link-wa-${Date.now()}` };
+    return { success: false, error: "Envoi automatique WhatsApp non configuré." };
   }
 
   const recipient = formatWhatsAppPhone(toPhone);
@@ -153,7 +151,8 @@ export async function sendWhatsAppMessage({
       };
     }
 
-    return { success: true, messageId: data?.messages?.[0]?.id || `wa-${Date.now()}` };
+    const messageId = data?.messages?.[0]?.id;
+    return messageId ? { success: true, messageId } : { success: false, error: "WhatsApp n’a pas confirmé la prise en charge." };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erreur réseau WhatsApp" };
   }

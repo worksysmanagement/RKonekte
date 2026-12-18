@@ -71,6 +71,7 @@ export async function GET(req: NextRequest) {
     const result = await listLeaveRequests(organizationId, {
       page,
       limit,
+      viewerId: isEmployee ? undefined : user.id,
       status: effectiveStatus,
       search,
       employeeNumber: isEmployee ? (requestedEmpNum || undefined) : requestedEmpNum,

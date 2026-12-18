@@ -45,6 +45,7 @@ export function LeaveRequestForm({ preselectedOrgId }: { preselectedOrgId?: stri
 
   // Form State
   const [organizationId, setOrganizationId] = useState(preselectedOrgId || "");
+  const selectedOrg = organizations.find(org => org.id === organizationId);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [employeeNumber, setEmployeeNumber] = useState("");
@@ -384,6 +385,9 @@ export function LeaveRequestForm({ preselectedOrgId }: { preselectedOrgId?: stri
   return (
     <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-sm p-5 sm:p-8">
       <div className="pb-6 mb-6">
+        {selectedOrg?.logoUrl && (
+          <img src={selectedOrg.logoUrl} alt={selectedOrg.name} className="mb-4 h-14 max-w-40 object-contain" />
+        )}
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
           Formulaire de Demande de Congé
         </h1>

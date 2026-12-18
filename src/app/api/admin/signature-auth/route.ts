@@ -1,3 +1,4 @@
+import { hiddenRequestIds } from "@/lib/services/request-visibility";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
@@ -45,7 +46,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const requests = await listSignatureAuthRequests(organizationId, filter);
+    const [all, hidden] = await Promise.all([
+      listSignatureAuthRequests(organizationId, filter),
+      isEmployee ? null : hiddenRequestIds(organizationId, user.id, "SIGNATURE"),
+    ]);
+    const requests = hidden ? all.filter(request => !hidden.has(request.id)) : all;
 
     return NextResponse.json(
       { success: true, requests },
@@ -66,6 +71,10 @@ export async function POST(req: NextRequest) {
   try {
     const { organizationId, user } = await requireTenantUser();
     const body = await req.json();
+
+    if (body.organizationId !== undefined && body.organizationId !== organizationId) {
+      return NextResponse.json({ error: "La session a changé. Rechargez la page." }, { status: 403 });
+    }
 
     if (!body.pdfFileName && !body.pdfUrl) {
       return NextResponse.json(
@@ -122,6 +131,7 @@ export async function POST(req: NextRequest) {
 
     const created = await createSignatureAuthRequest({
       organizationId,
+      applicantUserId: user.id,
       applicantName: resolvedApplicantName,
       applicantRole: resolvedApplicantRole,
       employeeNumber: resolvedEmployeeNumber || "COLLAB",

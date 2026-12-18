@@ -1,5 +1,7 @@
 "use client";
 
+import { useOrganizationBrand } from "@/components/admin/OrganizationBrand";
+
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   FileText,
@@ -165,8 +167,7 @@ export function EmployeeSignatureAuthView({
   const [editorTitle, setEditorTitle] = useState(
     "Demande d'autorisation de dépense et d'engagement de fonds"
   );
-  const [companyName, setCompanyName] = useState<string>("e-biznis");
-  const [companyLogo, setCompanyLogo] = useState<string | null>(null);
+  const { id: organizationId, name: companyName, logoUrl: companyLogo } = useOrganizationBrand();
 
   // Form State: PDF file + Motif de l'autorisation
   const [uploadedPdf, setUploadedPdf] = useState<{
@@ -231,20 +232,6 @@ export function EmployeeSignatureAuthView({
       })
       .catch(() => {});
 
-    fetch("/api/admin/organization")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.organization?.name) {
-          setCompanyName(data.organization.name);
-        }
-        if (data?.organization?.logoUrl) {
-          setCompanyLogo(data.organization.logoUrl);
-        } else if (typeof window !== "undefined") {
-          const cachedLogo = localStorage.getItem("rk_company_logo");
-          if (cachedLogo) setCompanyLogo(cachedLogo);
-        }
-      })
-      .catch(() => {});
 
     fetch("/api/admin/my-profile")
       .then((res) => (res.ok ? res.json() : null))
@@ -404,15 +391,23 @@ export function EmployeeSignatureAuthView({
     }
 
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target?.result as string;
-      setUploadedPdf({
-        name: file.name,
-        size: formatFileSize(file.size),
-        dataUrl,
-      });
-      setDocumentSource("upload");
-      showSystemToast(`Document PDF "${file.name}" importé avec succès !`);
+    reader.onload = async () => {
+      try {
+        let dataUrl = reader.result as string;
+        if (companyLogo) {
+          const { brandUploadedPdf } = await import("@/lib/utils/stamp-pdf");
+          dataUrl = await brandUploadedPdf(dataUrl, companyLogo);
+        }
+        setUploadedPdf({
+          name: file.name,
+          size: formatFileSize(Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75)),
+          dataUrl,
+        });
+        setDocumentSource("upload");
+        showSystemToast("Document PDF importé.");
+      } catch {
+        showSystemToast("Impossible de préparer ce PDF. Vérifiez le fichier et sa protection.", "error");
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -492,6 +487,7 @@ export function EmployeeSignatureAuthView({
       );
 
       const payload = {
+        organizationId,
         applicantName: exactFullName,
         applicantRole: profile?.position || "Développeur",
         employeeNumber: profile?.employeeNumber || "COLLAB",

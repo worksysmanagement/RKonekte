@@ -1,3 +1,4 @@
+import { requireSignatureRight } from "@/lib/auth/signature-rights";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
@@ -71,6 +72,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    if (body.type === "WITHDRAWAL") await requireSignatureRight(organizationId, user.id, "spending");
 
     if (!body.type || (body.type !== "DEPOSIT" && body.type !== "WITHDRAWAL")) {
       return NextResponse.json(

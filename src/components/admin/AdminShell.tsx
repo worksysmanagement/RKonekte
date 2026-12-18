@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
+import { NotificationProvider } from "./NotificationContext";
 import { SidebarProvider } from "./SidebarContext";
 import { AdminHeader } from "./AdminHeader";
 import { SubscriptionStateSummary } from "@/lib/utils/subscription";
@@ -158,6 +159,7 @@ export function AdminShell({
 
   return (
     <SidebarProvider>
+      <NotificationProvider key={userEmail} active={!isSuperAdmin} summary={subscriptionSummary}>
       <div className="flex h-screen print:h-auto print:block bg-white print:bg-white overflow-hidden print:overflow-visible text-[#263445]">
         <AdminSidebar role={role} organizationName={organizationName} />
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden print:overflow-visible print:block">
@@ -201,6 +203,7 @@ export function AdminShell({
           </main>
         </div>
       </div>
+      </NotificationProvider>
     </SidebarProvider>
   );
 }

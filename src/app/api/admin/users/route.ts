@@ -5,9 +5,11 @@ import { createOrgUserSchema } from "@/lib/validation/schemas";
 
 export async function GET() {
   try {
-    const { organizationId } = await requireTenantUser();
+    const { organizationId, user } = await requireTenantUser();
     const usersList = await listOrgUsers(organizationId);
-    return NextResponse.json({ users: usersList });
+    return NextResponse.json({
+      users: usersList.map(account => ({ ...account, isCurrentUser: account.id === user.id })),
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     return handleApiError(err);
   }

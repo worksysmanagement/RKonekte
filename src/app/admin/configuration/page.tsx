@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useOrganizationBrand } from "@/components/admin/OrganizationBrand";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Save,
@@ -68,8 +69,8 @@ export default function GeneralPreferencesPage() {
   // General Settings State
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [companyName, setCompanyName] = useState("e-biznis");
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const { id: organizationId, name, logoUrl } = useOrganizationBrand();
+  const [companyName, setCompanyName] = useState(name);
   const [language, setLanguage] = useState("fr");
   const [primaryCurrency, setPrimaryCurrency] = useState("HTG");
   const [dateFormat, setDateFormat] = useState("DD/MM/YYYY");
@@ -86,12 +87,6 @@ export default function GeneralPreferencesPage() {
           const data = await res.json();
           if (data.organization) {
             if (data.organization.name) setCompanyName(data.organization.name);
-            if (data.organization.logoUrl) {
-              setLogoUrl(data.organization.logoUrl);
-              if (typeof window !== "undefined") {
-                localStorage.setItem("rk_company_logo", data.organization.logoUrl);
-              }
-            }
             if (data.organization.matriculeFormat) {
               setMatriculeFormat(normalizeMatriculeFormat(data.organization.matriculeFormat));
             }
@@ -101,17 +96,10 @@ export default function GeneralPreferencesPage() {
             if (data.organization.language) setLanguage(data.organization.language);
           }
         } else {
-          // Local storage fallback
-          const savedName = localStorage.getItem("rk_company_name");
-          if (savedName) setCompanyName(savedName);
-          const savedLogo = localStorage.getItem("rk_company_logo");
-          if (savedLogo) setLogoUrl(savedLogo);
+          throw new Error();
         }
-      } catch (_) {
-        const savedName = localStorage.getItem("rk_company_name");
-        if (savedName) setCompanyName(savedName);
-        const savedLogo = localStorage.getItem("rk_company_logo");
-        if (savedLogo) setLogoUrl(savedLogo);
+      } catch {
+        showSystemToast("Impossible de charger les préférences de l’entreprise.", "error");
       } finally {
         setLoading(false);
       }
@@ -130,58 +118,65 @@ export default function GeneralPreferencesPage() {
     matriculePrefix || getOrganizationAcronym(companyName)
   );
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const publishBrand = (organization: { id: string; name: string; logoUrl: string | null }) => {
+    window.dispatchEvent(new CustomEvent("rkonekte_organization_updated", { detail: organization }));
+    router.refresh();
+  };
 
-    if (file.size > 4 * 1024 * 1024) {
+  async function saveLogo(file: File | null) {
+    if (saving || loading) return;
+    if (file && file.size > 4 * 1024 * 1024) {
       showSystemToast("Le fichier logo ne doit pas dépasser 4 Mo.", "error");
       return;
     }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      if (event.target?.result) {
-        const data = event.target.result as string;
-        setLogoUrl(data);
-        showSystemToast("Logo importé. Pensez à enregistrer pour valider.");
+    setSaving(true);
+    try {
+      let nextLogo: string | null = null;
+      if (file) {
+        const image = new Image();
+        const url = URL.createObjectURL(file);
+        try {
+          image.src = url;
+          await image.decode();
+          const scale = Math.min(1, 640 / image.naturalWidth, 320 / image.naturalHeight);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error();
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+          nextLogo = canvas.toDataURL("image/png");
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       }
-    };
-    reader.readAsDataURL(file);
+      const res = await fetch("/api/admin/organization", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ organizationId, logoUrl: nextLogo }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showSystemToast(data.error || "Impossible d’enregistrer le logo.", "error");
+        return;
+      }
+      publishBrand(data.organization);
+      showSystemToast(file ? "Logo enregistré pour votre entreprise." : "Logo supprimé.");
+    } catch {
+      showSystemToast("Impossible de lire ou d’enregistrer le logo.", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const handleLogoUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void saveLogo(file);
   };
 
   const handleRemoveLogo = () => {
-    setLogoUrl(null);
-    showSystemToast("Logo retiré. Cliquez sur Enregistrer pour confirmer.");
-  };
-
-  const handleMakeLogoTransparent = () => {
-    if (!logoUrl) return;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
-        if (r > 240 && g > 240 && b > 240) {
-          d[i + 3] = 0;
-        }
-      }
-      ctx.putImageData(imgData, 0, 0);
-      const transparentData = canvas.toDataURL("image/png");
-      setLogoUrl(transparentData);
-      showSystemToast("Arrière-plan blanc converti en fond transparent avec succès.");
-    };
-    img.src = logoUrl;
+    if (confirm("Supprimer le logo de cette entreprise pour tous ses utilisateurs ?")) void saveLogo(null);
   };
 
   const handleSave = async (e?: React.FormEvent) => {
@@ -198,7 +193,7 @@ export default function GeneralPreferencesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: companyName.trim(),
-          logoUrl: logoUrl || null,
+          organizationId,
           matriculeFormat,
           matriculePrefix: matriculeFormat === "CUSTOM" ? matriculePrefix.trim().toUpperCase() : null,
           primaryCurrency,
@@ -213,28 +208,10 @@ export default function GeneralPreferencesPage() {
         return;
       }
 
-      // Sync local caches & header/sidebar events
-      if (typeof window !== "undefined") {
-        localStorage.setItem("rk_company_name", companyName.trim());
-        if (logoUrl) {
-          localStorage.setItem("rk_company_logo", logoUrl);
-        } else {
-          localStorage.removeItem("rk_company_logo");
-        }
-        window.dispatchEvent(
-          new CustomEvent("rkonekte_organization_updated", {
-            detail: {
-              name: companyName.trim(),
-              logoUrl: logoUrl || null,
-              matriculeFormat,
-              matriculePrefix,
-            },
-          })
-        );
-      }
+      publishBrand(resData.organization);
 
       // Affiche le popup en haut à droite avec fond subtilement flouté (style unifié)
-      showSystemToast("Préférences générales et logo officiel enregistrés avec succès.");
+      showSystemToast("Préférences générales enregistrées.");
     } catch (_) {
       showSystemToast("Erreur de connexion réseau lors de l'enregistrement.", "error");
     } finally {
@@ -282,7 +259,7 @@ export default function GeneralPreferencesPage() {
               </div>
 
               <p className="text-[11px] text-[#64748B] leading-relaxed">
-                Veuillez importer le logo officiel de votre entreprise au <strong>format PNG ou WebP avec fond transparent (sans background)</strong>. Ce logo sera apposé en haut de toutes les feuilles de demandes de congés, attestations et rapports financiers imprimés.
+                Le logo est enregistré dès son import. Il apparaît à côté du nom de l’entreprise, sur les formulaires de congé et sur les nouveaux documents à signer.
               </p>
 
               {logoUrl ? (
@@ -319,14 +296,14 @@ export default function GeneralPreferencesPage() {
                       <input
                         type="file"
                         accept="image/png, image/webp, image/svg+xml, image/jpeg"
-                        onChange={handleLogoUpload}
+                        disabled={saving || loading} onChange={handleLogoUpload}
                         className="hidden"
                       />
                     </label>
 
                     <button
                       type="button"
-                      onClick={handleRemoveLogo}
+                      disabled={saving || loading} onClick={handleRemoveLogo}
                       className="h-9 px-3.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
                     >
                       <Trash2 className="w-3.5 h-3.5 text-white" />
@@ -349,7 +326,7 @@ export default function GeneralPreferencesPage() {
                   <input
                     type="file"
                     accept="image/png, image/webp, image/svg+xml, image/jpeg"
-                    onChange={handleLogoUpload}
+                    disabled={saving || loading} onChange={handleLogoUpload}
                     className="hidden"
                   />
                 </label>

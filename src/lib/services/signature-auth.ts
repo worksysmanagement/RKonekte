@@ -6,6 +6,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase/server";
 export interface SignatureAuthRequest {
   id: string;
   organizationId?: string;
+  applicantUserId?: string;
   applicantName: string;
   applicantRole: string;
   employeeNumber?: string;

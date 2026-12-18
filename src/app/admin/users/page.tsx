@@ -6,18 +6,15 @@ import {
   Users,
   Search,
   AlertCircle,
-  Shield,
-  Edit2,
   Sliders,
-  Check,
   X,
-  Mail,
 } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { showSystemToast } from "@/components/ui/SystemToast";
-import { RoleModel, ModuleKey, HIERARCHY_LABELS } from "@/lib/types/roles";
+import { RoleModel, ModuleKey } from "@/lib/types/roles";
 
 interface UserItem {
+  isCurrentUser: boolean;
   id: string;
   name: string;
   email: string;
@@ -30,10 +27,7 @@ interface UserItem {
 interface TabDefinition {
   key: ModuleKey;
   label: string;
-  category: "Général" | "Opérations" | "Administration" | "Personnel";
   description: string;
-  iconSrc?: string;
-  icon?: React.ComponentType<{ className?: string }>;
   defaultAdmin: boolean;
   defaultEmployee: boolean;
 }
@@ -41,109 +35,85 @@ interface TabDefinition {
 const AVAILABLE_TABS: TabDefinition[] = [
   {
     key: "dashboard",
-    label: "Tableau de Bord",
-    category: "Général",
+    label: "Tableau de bord",
     description: "Indicateurs clés de performance, statistiques en temps réel et vision globale.",
-    iconSrc: "/icons/sidebar/dashboard.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "requests",
-    label: "Requêtes & Demandes",
-    category: "Opérations",
+    label: "Requêtes",
     description: "Demandes de congés, signatures d'autorisations et attribution de salaires.",
-    iconSrc: "/icons/sidebar/requests.png",
     defaultAdmin: true,
     defaultEmployee: true,
   },
   {
     key: "employees",
-    label: "Gestion des Employés",
-    category: "Administration",
+    label: "Employés",
     description: "Liste des collaborateurs, contrats de travail, fiches RH et invitations.",
-    iconSrc: "/icons/sidebar/employees.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "branches",
     label: "Succursales",
-    category: "Administration",
     description: "Gestion des agences physiques, implantations et affectations du personnel.",
-    iconSrc: "/icons/sidebar/branches.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "financial_ops",
-    label: "Opérations Financières",
-    category: "Opérations",
+    label: "Opérations financières",
     description: "Comptes bancaires, dépôts, retraits et écritures financières d'entreprise.",
-    iconSrc: "/icons/sidebar/financial-ops.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "financial_reports",
-    label: "Rapports Financiers & Saisie de Caisse",
-    category: "Opérations",
+    label: "Rapports financiers",
     description: "Saisie quotidienne de caisse par les caissiers et synthèses financières consolidées.",
-    iconSrc: "/icons/sidebar/financial-reports.png",
     defaultAdmin: true,
     defaultEmployee: true,
   },
   {
     key: "events",
-    label: "Événements & Calendrier",
-    category: "Général",
+    label: "Événements",
     description: "Agenda d'entreprise, réunions générales, diffusions et dates importantes.",
-    iconSrc: "/icons/sidebar/calendar-white.png",
     defaultAdmin: true,
     defaultEmployee: true,
   },
   {
     key: "broadcast",
     label: "Échanges administratifs",
-    category: "Administration",
     description: "Transmission sécurisée et suivi de consultation des documents entre administrateurs.",
-    iconSrc: "/icons/sidebar/exchanges.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "customer_space",
-    label: "Espace Client & Partenaires",
-    category: "Opérations",
+    label: "Espace client",
     description: "Fiches clients, carnet de contacts et suivi des relations partenaires.",
-    icon: Users,
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "users",
-    label: "Gestion des accès & Rôles",
-    category: "Administration",
+    label: "Gestion des accès",
     description: "Attribution des rôles système, modification des permissions et signatures.",
-    iconSrc: "/icons/sidebar/access.png",
     defaultAdmin: true,
     defaultEmployee: false,
   },
   {
     key: "notifications",
-    label: "Centre de Notifications",
-    category: "Général",
+    label: "Notifications",
     description: "Historique d'activité, alertes directes et centre de notifications d'entreprise.",
-    iconSrc: "/icons/sidebar/notifications.png",
     defaultAdmin: true,
     defaultEmployee: true,
   },
   {
     key: "configuration",
-    label: "Configurations & Sécurité",
-    category: "Personnel",
+    label: "Configuration",
     description: "Profil personnel, changement de mot de passe et préférences système.",
-    iconSrc: "/icons/sidebar/config.png",
     defaultAdmin: true,
     defaultEmployee: true,
   },
@@ -162,6 +132,34 @@ const ROLE_LABELS: Record<string, string> = {
   FINANCIAL_MANAGER: "Administrateur",
   BRANCH_MANAGER: "Administrateur",
 };
+
+function getGrantedTabs(u: UserItem, initialRole = u.role) {
+  const initialTabs = {} as Record<ModuleKey, boolean>;
+  let parsedPerms: any = null;
+  if (u.permissions) {
+    try {
+      parsedPerms =
+        typeof u.permissions === "string"
+          ? JSON.parse(u.permissions)
+          : u.permissions;
+    } catch (_) {}
+  }
+
+  const isTargetAdmin =
+    initialRole === "ORGANIZATION_ADMIN" ||
+    initialRole === "ADMINISTRATEUR" ||
+    initialRole === "PDG";
+
+  AVAILABLE_TABS.forEach((tab) => {
+    if (parsedPerms && parsedPerms[tab.key] !== undefined) {
+      initialTabs[tab.key] = Boolean(parsedPerms[tab.key]?.view);
+    } else {
+      initialTabs[tab.key] = isTargetAdmin ? tab.defaultAdmin : tab.defaultEmployee;
+    }
+  });
+
+  return initialTabs;
+}
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserItem[]>([]);
@@ -219,20 +217,18 @@ export default function AdminUsersPage() {
     fetchUsers();
   }, []);
 
-  // Lock body scroll and handle Escape key when drawer is open
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (editingUser) {
-      document.body.style.overflow = "hidden";
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && !savingRole) closeEditRoleModal();
-      };
-      window.addEventListener("keydown", onKeyDown);
-      return () => {
-        document.body.style.overflow = "unset";
-        window.removeEventListener("keydown", onKeyDown);
-      };
-    }
-  }, [editingUser, savingRole]);
+    const dialog = dialogRef.current;
+    if (!editingUser || !dialog) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      document.body.style.overflow = overflow;
+    };
+  }, [editingUser]);
 
   const customRoles = useMemo(
     () => orgRoles.filter((r) => !r.isSystem),
@@ -278,6 +274,7 @@ export default function AdminUsersPage() {
   };
 
   const openEditRoleModal = (u: UserItem) => {
+    if (u.isCurrentUser) return;
     if (u.role === "SUPER_ADMIN") {
       showSystemToast(
         "Le rôle Super Administrateur ne peut pas être modifié depuis cet espace.",
@@ -296,34 +293,9 @@ export default function AdminUsersPage() {
       initialRole = matchedCustom.name;
     }
 
-    // Initialize tabs state from user.permissions or role defaults
-    const initialTabs: Record<ModuleKey, boolean> = {} as any;
-    let parsedPerms: any = null;
-    if (u.permissions) {
-      try {
-        parsedPerms =
-          typeof u.permissions === "string"
-            ? JSON.parse(u.permissions)
-            : u.permissions;
-      } catch (_) {}
-    }
-
-    const isTargetAdmin =
-      initialRole === "ORGANIZATION_ADMIN" ||
-      initialRole === "ADMINISTRATEUR" ||
-      initialRole === "PDG";
-
-    AVAILABLE_TABS.forEach((tab) => {
-      if (parsedPerms && parsedPerms[tab.key] !== undefined) {
-        initialTabs[tab.key] = Boolean(parsedPerms[tab.key]?.view);
-      } else {
-        initialTabs[tab.key] = isTargetAdmin ? tab.defaultAdmin : tab.defaultEmployee;
-      }
-    });
-
     setEditingUser(u);
     setSelectedRole(initialRole);
-    setSelectedTabs(initialTabs);
+    setSelectedTabs(getGrantedTabs(u, initialRole));
     setModalError(null);
   };
 
@@ -335,7 +307,7 @@ export default function AdminUsersPage() {
 
   const handleSaveRole = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!editingUser || !selectedRole) return;
+    if (!editingUser || editingUser.isCurrentUser || !selectedRole) return;
 
     setSavingRole(true);
     setModalError(null);
@@ -514,20 +486,7 @@ export default function AdminUsersPage() {
               <tbody className="divide-y divide-slate-100 font-medium">
                 {filteredUsers.map((u) => {
                   const isSuperAdminTarget = u.role === "SUPER_ADMIN";
-                  let grantedCount = 11;
-                  if (u.permissions) {
-                    try {
-                      const p =
-                        typeof u.permissions === "string"
-                          ? JSON.parse(u.permissions)
-                          : u.permissions;
-                      grantedCount = Object.values(p).filter(
-                        (item: any) => Boolean(item?.view)
-                      ).length;
-                    } catch (_) {}
-                  } else if (u.role === "EMPLOYEE" || u.role === "COLLABORATEUR") {
-                    grantedCount = 5;
-                  }
+                  const grantedCount = Object.values(getGrantedTabs(u)).filter(Boolean).length;
 
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
@@ -564,25 +523,34 @@ export default function AdminUsersPage() {
                         })}
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openEditRoleModal(u)}
-                          disabled={isSuperAdminTarget}
-                          title={
-                            isSuperAdminTarget
-                              ? "Rôle Super Administrateur protégé"
-                              : "Modifier les accès et les onglets accordés"
-                          }
-                          aria-label={`Gérer les onglets de ${u.name}`}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                            isSuperAdminTarget
-                              ? "text-[#94A3B8] opacity-40 cursor-not-allowed bg-slate-100"
-                              : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 border border-emerald-200/80 cursor-pointer shadow-2xs"
-                          }`}
-                        >
-                          <Sliders className="w-3.5 h-3.5" />
-                          <span>Gérer les onglets</span>
-                        </button>
+                        {u.isCurrentUser ? (
+                          <span
+                            className="inline-flex rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600"
+                            title="Vous ne pouvez pas modifier vos propres accès."
+                          >
+                            Compte connecté
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openEditRoleModal(u)}
+                            disabled={isSuperAdminTarget}
+                            title={
+                              isSuperAdminTarget
+                                ? "Rôle Super Administrateur protégé"
+                                : "Modifier les accès et les onglets accordés"
+                            }
+                            aria-label={`Gérer les onglets de ${u.name}`}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                              isSuperAdminTarget
+                                ? "text-[#94A3B8] opacity-40 cursor-not-allowed bg-slate-100"
+                                : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 border border-emerald-200/80 cursor-pointer shadow-2xs"
+                            }`}
+                          >
+                            <Sliders className="w-3.5 h-3.5" />
+                            <span>Gérer les onglets</span>
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -593,293 +561,112 @@ export default function AdminUsersPage() {
         )}
       </div>
 
-      {/* 4. RIGHT-SIDE SLIDE-OVER DRAWER */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 overflow-hidden font-['Poppins',sans-serif]">
-          {/* Backdrop */}
-          <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity duration-300 animate-in fade-in"
-            onClick={closeEditRoleModal}
-          />
+        <dialog
+          ref={dialogRef}
+          aria-labelledby="access-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            closeEditRoleModal();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeEditRoleModal();
+          }}
+          className="fixed inset-y-0 left-auto right-0 !m-0 h-[100dvh] max-h-none w-[96vw] max-w-2xl overflow-hidden bg-white p-0 text-[#062653] shadow-xl backdrop:bg-slate-950/40 animate-slide-in-right motion-reduce:!animate-none"
+        >
+          <form onSubmit={handleSaveRole} className="flex h-full flex-col">
+            <header className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7">
+              <h2 id="access-title" className="text-lg font-semibold">Modifier les accès</h2>
+              <button
+                type="button"
+                onClick={closeEditRoleModal}
+                disabled={savingRole}
+                aria-label="Fermer"
+                className="-mr-2 cursor-pointer rounded-md p-2 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="size-5" />
+              </button>
+            </header>
 
-          <div className="fixed inset-y-0 right-0 max-w-full flex pl-6 sm:pl-10">
-            <div className="w-screen max-w-md sm:max-w-xl md:max-w-2xl bg-white shadow-2xl flex flex-col h-full border-l border-slate-200 animate-in slide-in-from-right duration-300">
-              {/* Header */}
-              <div className="px-6 py-5 bg-[#062653] text-white flex items-center justify-between shrink-0 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-white shrink-0">
-                    <Sliders className="w-5 h-5 text-white" />
-                  </div>
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold tracking-tight">
-                      Gérer les accès & onglets
-                    </h2>
-                    <p className="text-xs text-slate-300">
-                      Personnalisez les onglets accordés et visibles pour cet utilisateur
-                    </p>
-                  </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0 flex-1 basis-52">
+                  <p className="break-words text-sm font-semibold">{editingUser.name}</p>
+                  <p className="mt-1 break-all text-xs text-slate-500">{editingUser.email}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={closeEditRoleModal}
-                  disabled={savingRole}
-                  aria-label="Fermer"
-                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
+                <label className="flex w-full items-center gap-3 text-xs font-medium sm:w-auto">
+                  Rôle
+                  <select
+                    value={selectedRole}
+                    disabled={savingRole}
+                    onChange={(e) => {
+                      setSelectedRole(e.target.value);
+                      applyRoleDefaults(e.target.value);
+                    }}
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-emerald-600"
+                  >
+                    {!["ORGANIZATION_ADMIN", "EMPLOYEE"].includes(selectedRole) && (
+                      <option value={selectedRole}>{resolveRoleLabel(selectedRole)}</option>
+                    )}
+                    <option value="ORGANIZATION_ADMIN">Administrateur</option>
+                    <option value="EMPLOYEE">Employé / Collaborateur</option>
+                  </select>
+                </label>
+              </div>
+
+              <fieldset disabled={savingRole} className="mt-6 min-w-0">
+                <legend className="text-sm font-semibold">
+                  Onglets autorisés
+                  <span aria-live="polite" className="ml-2 text-xs font-normal text-slate-500">
+                    {activeTabsCount} sur {AVAILABLE_TABS.length}
+                  </span>
+                </legend>
+                <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-200 pb-3 text-xs font-medium text-emerald-700">
+                  <button type="button" className="cursor-pointer hover:underline" onClick={() => setAllTabs(true)}>Tout cocher</button>
+                  <button type="button" className="cursor-pointer hover:underline" onClick={() => setAllTabs(false)}>Tout décocher</button>
+                  <button type="button" className="cursor-pointer hover:underline" onClick={() => applyRoleDefaults(selectedRole)}>
+                    Rétablir les accès du rôle
+                  </button>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-x-5 sm:grid-cols-2">
+                  {AVAILABLE_TABS.map((tab) => (
+                    <label
+                      key={tab.key}
+                      title={tab.description}
+                      className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-[13px] text-slate-800 hover:bg-slate-50 focus-within:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedTabs[tab.key])}
+                        onChange={() => toggleTab(tab.key)}
+                        className="size-4 shrink-0 cursor-pointer accent-emerald-600"
+                      />
+                      {tab.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+
+            <footer className="shrink-0 border-t border-slate-200 px-5 py-4 sm:px-7">
+              {modalError && (
+                <p role="alert" className="mb-3 flex items-center gap-2 text-xs text-red-700">
+                  <AlertCircle className="size-4 shrink-0" />{modalError}
+                </p>
+              )}
+              <div className="flex justify-end gap-3 text-sm font-medium">
+                <button type="button" onClick={closeEditRoleModal} disabled={savingRole}
+                  className="cursor-pointer rounded-md px-4 py-2 text-slate-600 hover:bg-slate-100">
+                  Annuler
+                </button>
+                <button type="submit" disabled={savingRole || !selectedRole}
+                  className="cursor-pointer rounded-md bg-emerald-600 px-4 py-2 text-white hover:bg-emerald-700 disabled:opacity-50">
+                  {savingRole ? "Enregistrement…" : "Enregistrer"}
                 </button>
               </div>
-
-              {/* Scrollable Content */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                {/* User Info Card */}
-                <div className="bg-[#F4F6F9] rounded-2xl p-4 border border-slate-200/80">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-12 h-12 rounded-2xl bg-[#062653] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-xs">
-                        {editingUser.name.substring(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm text-[#062653] truncate">
-                          {editingUser.name}
-                        </div>
-                        <div className="text-xs text-[#64748B] font-mono truncate">
-                          {editingUser.email}
-                        </div>
-                      </div>
-                    </div>
-                    <StatusBadge status={editingUser.status} size="sm" />
-                  </div>
-
-                  <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#64748B] font-medium">Rôle actuel en base :</span>
-                    <span className="font-bold text-[#062653]">
-                      {resolveRoleLabel(editingUser.role)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Section 1: Rôle système */}
-                <div className="space-y-2">
-                  <label className="flex items-center gap-2 text-xs font-bold text-[#062653] uppercase tracking-wider">
-                    <Shield className="w-4 h-4 text-[#062653]" />
-                    Rôle système du compte <span className="text-rose-500">*</span>
-                  </label>
-                  <p className="text-[11px] text-[#64748B]">
-                    Détermine le statut de base de l&apos;utilisateur.
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedRole("ORGANIZATION_ADMIN");
-                        applyRoleDefaults("ORGANIZATION_ADMIN");
-                      }}
-                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                        selectedRole === "ORGANIZATION_ADMIN" || selectedRole === "ADMINISTRATEUR"
-                          ? "border-emerald-600 bg-emerald-50/50 ring-2 ring-emerald-500/20 shadow-2xs"
-                          : "border-slate-200 hover:border-slate-300 bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-[#062653]">Administrateur</span>
-                        {(selectedRole === "ORGANIZATION_ADMIN" || selectedRole === "ADMINISTRATEUR") && (
-                          <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                            <Check className="w-3 h-3 stroke-[3]" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#64748B] mt-1.5 leading-relaxed">
-                        Droits d&apos;administration complets. Tous les onglets sont accordés par défaut.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedRole("EMPLOYEE");
-                        applyRoleDefaults("EMPLOYEE");
-                      }}
-                      className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                        selectedRole === "EMPLOYEE" || selectedRole === "COLLABORATEUR"
-                          ? "border-emerald-600 bg-emerald-50/50 ring-2 ring-emerald-500/20 shadow-2xs"
-                          : "border-slate-200 hover:border-slate-300 bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs text-[#062653]">Employé / Collaborateur</span>
-                        {(selectedRole === "EMPLOYEE" || selectedRole === "COLLABORATEUR") && (
-                          <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                            <Check className="w-3 h-3 stroke-[3]" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#64748B] mt-1.5 leading-relaxed">
-                        Accès opérationnel standard. 5 onglets opérationnels cochés par défaut.
-                      </p>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Section 2: Onglets accordés */}
-                <div className="space-y-3 pt-3 border-t border-slate-200">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <div>
-                      <h3 className="text-xs font-bold text-[#062653] uppercase tracking-wider flex items-center gap-2">
-                        <span>Onglets de navigation accordés</span>
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                          {activeTabsCount} / {AVAILABLE_TABS.length} cochés
-                        </span>
-                      </h3>
-                      <p className="text-[11px] text-[#64748B] mt-0.5">
-                        Cliquez sur un onglet pour l&apos;ajouter ou le retirer des accès de cet utilisateur :
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setAllTabs(true)}
-                        className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors cursor-pointer"
-                      >
-                        Tout cocher
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyRoleDefaults(selectedRole)}
-                        className="px-2.5 py-1 text-[11px] font-semibold text-[#062653] bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                      >
-                        Défaut rôle
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAllTabs(false)}
-                        className="px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
-                      >
-                        Tout décocher
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* List of 11 Tabs */}
-                  <div className="space-y-2.5 pt-1">
-                    {AVAILABLE_TABS.map((tab) => {
-                      const isChecked = Boolean(selectedTabs[tab.key]);
-                      return (
-                        <div
-                          key={tab.key}
-                          onClick={() => toggleTab(tab.key)}
-                          className={`p-3.5 rounded-xl border-2 transition-all flex items-start gap-3 cursor-pointer select-none ${
-                            isChecked
-                              ? "border-emerald-500 bg-emerald-50/40 shadow-2xs ring-1 ring-emerald-500/20"
-                              : "border-slate-200 bg-slate-50/60 opacity-60 hover:opacity-100 hover:border-slate-300"
-                          }`}
-                        >
-                          {/* Checkbox Icon */}
-                          <div className="pt-0.5">
-                            <div
-                              className={`w-5 h-5 rounded-md flex items-center justify-center transition-all ${
-                                isChecked
-                                  ? "bg-emerald-600 text-white shadow-xs"
-                                  : "border-2 border-slate-300 bg-white"
-                              }`}
-                            >
-                              {isChecked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                            </div>
-                          </div>
-
-                          {/* Tab Icon */}
-                          <div className="w-8 h-8 rounded-lg bg-[#062653] p-1.5 flex items-center justify-center shrink-0 shadow-xs">
-                            {tab.iconSrc ? (
-                              <img
-                                src={tab.iconSrc}
-                                alt=""
-                                aria-hidden="true"
-                                className="w-full h-full object-contain"
-                              />
-                            ) : tab.icon ? (
-                              <tab.icon className="w-4 h-4 text-white" />
-                            ) : null}
-                          </div>
-
-                          {/* Info */}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-xs sm:text-sm text-[#062653]">
-                                  {tab.label}
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase bg-slate-200/70 text-slate-600">
-                                  {tab.category}
-                                </span>
-                              </div>
-                              <span
-                                className={`px-2 py-0.5 text-[10px] font-bold rounded-full transition-colors ${
-                                  isChecked
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-slate-200 text-slate-600"
-                                }`}
-                              >
-                                {isChecked ? "Accordé" : "Masqué"}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-[#64748B] mt-0.5 leading-relaxed">
-                              {tab.description}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {modalError && (
-                  <div className="p-3 bg-rose-50 rounded-xl flex items-start gap-2 text-xs text-rose-700">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                    <span>{modalError}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Sticky Footer */}
-              <div className="px-6 py-4 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0 shadow-lg">
-                <div className="text-xs text-[#64748B]">
-                  <strong className="text-[#062653] font-bold">{activeTabsCount}</strong> onglet(s) sélectionné(s)
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={closeEditRoleModal}
-                    disabled={savingRole}
-                    className="px-4 py-2 text-xs font-semibold text-[#263445] bg-[#F4F6F9] hover:bg-slate-200/70 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveRole()}
-                    disabled={savingRole || !selectedRole}
-                    className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                  >
-                    {savingRole ? (
-                      <>
-                        <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>Enregistrement...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Enregistrer</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+            </footer>
+          </form>
+        </dialog>
       )}
     </div>
   );

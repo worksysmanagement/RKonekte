@@ -1,3 +1,4 @@
+import { OrganizationBrand } from "@/components/admin/OrganizationBrand";
 import {
   getSession,
   setSessionCookie,
@@ -187,16 +188,21 @@ export default async function AdminLayout({
     (effectiveRole === "SUPER_ADMIN" ? "Super Administration" : "Mon Entreprise");
 
   return (
-    <AdminShell
-      role={effectiveRole as any}
-      organizationName={orgName}
-      userName={session.name}
-      userEmail={session.email}
-      userBranchId={effectiveBranchId}
-      userBranchName={effectiveBranchName}
-      initialSubscriptionSummary={initialSubscriptionSummary}
+    <OrganizationBrand
+      key={JSON.stringify([session.organizationId, session.id])}
+      initial={{ userId: session.id, id: session.organizationId || "", name: orgName, logoUrl: liveOrg?.logoUrl ?? null }}
     >
-      {children}
-    </AdminShell>
+      <AdminShell
+        role={effectiveRole as any}
+        organizationName={orgName}
+        userName={session.name}
+        userEmail={session.email}
+        userBranchId={effectiveBranchId}
+        userBranchName={effectiveBranchName}
+        initialSubscriptionSummary={initialSubscriptionSummary}
+      >
+        {children}
+      </AdminShell>
+    </OrganizationBrand>
   );
 }

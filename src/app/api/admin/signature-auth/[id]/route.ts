@@ -1,3 +1,5 @@
+import { requireSignatureRight } from "@/lib/auth/signature-rights";
+import { hideRequest } from "@/lib/services/request-visibility";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
@@ -50,45 +52,37 @@ export async function PATCH(
 ) {
   try {
     const { user: session, organizationId } = await requireTenantUser();
-    const roleLower = (session.role || "").toLowerCase();
-    const isEmployee =
-      roleLower.includes("employ") ||
-      roleLower.includes("collab") ||
-      roleLower.includes("caissier") ||
-      roleLower.includes("cashier");
-
-    const resolvedParams = await Promise.resolve(context.params);
-    const id = resolvedParams?.id ? decodeURIComponent(resolvedParams.id) : "";
-    if (!id) {
-      return NextResponse.json({ error: "Identifiant manquant." }, { status: 400 });
-    }
+    const { id } = await context.params;
     const body = await req.json();
-
-    const updates: any = {};
-    if (body.status) {
-      updates.status = body.status;
+    if (body.status !== "APPROVED" && body.status !== "REJECTED") {
+      return NextResponse.json({ error: "Décision invalide." }, { status: 400 });
     }
-    if (body.authorizedBy) {
-      updates.authorizedBy = body.authorizedBy;
-    } else if (body.status === "APPROVED") {
-      updates.authorizedBy = session.name || "Direction Générale";
+    const approving = body.status === "APPROVED";
+    await requireSignatureRight(organizationId, session.id, "authorization");
+    if (approving) {
+      if (!body.signatureUrl || !body.pdfUrl?.startsWith("data:application/pdf")) {
+        return NextResponse.json({ error: "Signature et PDF signé requis." }, { status: 400 });
+      }
     }
-    if (body.authorizedRole) {
-      updates.authorizedRole = body.authorizedRole;
-    } else if (body.status === "APPROVED") {
-      updates.authorizedRole = session.role || "Direction Générale";
+    const { data: current, error } = await getSupabaseAdminClient()
+      .from("signature_authorization_requests")
+      .select("status,owner:request_data->>applicantUserId,employee:request_data->>employeeNumber")
+      .eq("organization_id", organizationId).eq("id", id).maybeSingle();
+    if (error) throw error;
+    if (!current || current.status !== "PENDING") {
+      return NextResponse.json({ error: "Cette demande n’est plus en attente." }, { status: 409 });
     }
-    if (body.authorizedAt) {
-      updates.authorizedAt = body.authorizedAt;
-    } else if (body.status === "APPROVED") {
-      updates.authorizedAt = new Date().toISOString().split("T")[0];
+    if (current.owner === session.id || (!current.owner && session.employeeNumber &&
+        current.employee?.trim().toLowerCase() === session.employeeNumber.trim().toLowerCase())) {
+      return NextResponse.json({ error: "Vous ne pouvez pas traiter votre propre demande." }, { status: 403 });
     }
-    if (body.signatureUrl) {
-      updates.signatureUrl = body.signatureUrl;
-    }
-    if (body.pdfUrl) {
-      updates.pdfUrl = body.pdfUrl;
-    }
+    const updates = {
+      status: body.status,
+      authorizedBy: session.name,
+      authorizedRole: session.role,
+      authorizedAt: new Date().toISOString().slice(0, 10),
+      ...(approving ? { signatureUrl: body.signatureUrl, pdfUrl: body.pdfUrl } : {}),
+    };
 
     const updated = await updateSignatureAuthRequest(id, updates, organizationId);
     if (!updated) {
@@ -153,6 +147,12 @@ export async function DELETE(
           { status: 404 }
         );
       }
+    }
+
+    if (!isEmployee) {
+      const hidden = await hideRequest(organizationId, session.id, "SIGNATURE", id);
+      if (!hidden) return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
+      return NextResponse.json({ success: true, actionTaken: "HIDDEN_FOR_ME" });
     }
 
     const deleted = await deleteSignatureAuthRequest(id, organizationId);

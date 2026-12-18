@@ -18,6 +18,7 @@ export interface EmailAttachment {
 }
 
 export interface SendEmailOptions {
+  resendOnly?: boolean;
   to: string;
   subject: string;
   html: string;
@@ -172,6 +173,7 @@ export async function sendEmail({
   replyTo,
   attachments,
   smtpConfig,
+  resendOnly,
 }: SendEmailOptions): Promise<{ success: boolean; id?: string; error?: string }> {
   const cleanPass = (p?: string) => (p ? p.replace(/^["']|["']$/g, "").trim() : "");
 
@@ -185,8 +187,8 @@ export async function sendEmail({
 
   let host = smtpConfig?.host || envHost || "smtp.gmail.com";
   let port = smtpConfig?.port || parseInt(process.env.SMTP_PORT || "465", 10);
-  let user = smtpConfig?.user || envUser || "rkonekte509@gmail.com";
-  let pass = cleanPass(smtpConfig?.pass || envPass || "ggkh mkbl dxei hhms");
+  let user = smtpConfig?.user || envUser || "";
+  let pass = cleanPass(smtpConfig?.pass || envPass);
   let fromRaw = smtpConfig?.from || process.env.EMAIL_FROM;
 
   // Organization-specific routing if explicitly configured or recipient is on internal company domain:
@@ -214,6 +216,9 @@ export async function sendEmail({
     matchedTenantSmtp = true;
   }
 
+  if (host?.toLowerCase() === "smtp.gmail.com") {
+    pass = pass.replace(/\s/g, "");
+  }
   const sender = formatSender(fromRaw, user);
 
   // In automated test suites, avoid hammering external SMTP/API with dummy @example.com / @test.com addresses
@@ -289,13 +294,16 @@ export async function sendEmail({
       }
 
       console.log(`[RESEND EMAIL SENT] From: "${resendSender.name}" <${resendSender.address}> -> To: ${to} | ID: ${data.id}`);
-      return { success: true, id: data.id };
+      return data.id ? { success: true, id: data.id } : { success: false, error: "Envoi non confirmé par Resend." };
     } catch (err: any) {
       return { success: false, error: err?.message || "Erreur réseau Resend" };
     }
   };
 
   // 1. Prefer Resend API when configured
+  if (resendOnly) {
+    return hasResend ? sendViaResend() : { success: false, error: "Resend non configuré." };
+  }
   if (preferResend) {
     const resendResult = await sendViaResend();
     if (resendResult.success) {
@@ -338,14 +346,17 @@ export async function sendEmail({
 
       const info = await transporter.sendMail(mailPayload);
 
+      if (!info.messageId || !info.accepted?.length) {
+        return { success: false, error: "Prise en charge SMTP non confirmée." };
+      }
       console.log(`[SMTP EMAIL SENT] From: "${sender.name}" <${sender.address}> -> To: ${to} | ID: ${info.messageId}`);
       return { success: true, id: info.messageId };
     } catch (smtpErr: any) {
-      console.error("[SMTP ERROR]", smtpErr);
+      console.error("[SMTP ERROR]", smtpErr?.code, smtpErr?.responseCode);
 
       // Automatic fallback to official RKonekte Gmail SMTP if not already using it
-      const fallbackUser = envUser || "rkonekte509@gmail.com";
-      const fallbackPass = envPass || cleanPass("ggkh mkbl dxei hhms");
+      const fallbackUser = envUser;
+      const fallbackPass = envPass;
       if (user !== fallbackUser && fallbackUser && fallbackPass) {
         try {
           console.log("[SMTP FALLBACK] Retrying with official RKonekte Gmail SMTP...");
@@ -387,6 +398,7 @@ export async function sendEmail({
         }
       }
 
+      if (smtpErr?.code === "EAUTH") return { success: false, error: "Authentification SMTP refusée." };
       return { success: false, error: smtpErr?.message || "Erreur d'envoi SMTP" };
     }
   }
@@ -396,9 +408,7 @@ export async function sendEmail({
     return await sendViaResend();
   }
 
-  // 4. Fallback: Simulation mode for local dev without credentials
-  console.log(`[EMAIL SIMULATION] To: ${to} | Subject: "${subject}"`);
-  return { success: true, id: `mock-email-${Date.now()}` };
+  return { success: false, error: "Aucun expéditeur e-mail configuré." };
 }
 
 export function generateNewRequestSecretaryEmail(params: {
@@ -652,136 +662,44 @@ export function generateSalaryRevisionEmail(params: {
   decidedBy?: string;
   companyName?: string;
   branchName?: string;
-}): { subject: string; html: string } {
-  const company = params.companyName || "e-biznis";
-  const subject = `[${company.toUpperCase()} - RÉVISION SALARIALE] Notification de revalorisation de salaire - ${params.reference}`;
+}): { subject: string; html: string; text: string } {
+  const company = (params.companyName || "RKonekte").replace(/[\r\n]+/g, " ").trim();
+  const subject = `${company} | Mise à jour de votre rémunération`;
+  const preheader = `${company} a enregistré une mise à jour dans votre dossier du personnel.`;
+  const greeting = `Bonjour ${params.employeeName},`;
+  const closing = "Pour toute question, contactez votre service des ressources humaines.";
+  const footerText = `E-mail confidentiel envoyé pour ${company} via RKonekte.`;
+  const details = [
+    ["Nouveau salaire", `${params.newSalary} ${params.currency}`],
+    ["Salaire précédent", `${params.previousSalary} ${params.currency}`],
+    ["Date d’effet", params.effectiveDate],
+    ["Succursale", params.branchName],
+    ["Motif", params.reason],
+    ["Décision de", params.decidedBy || "Direction générale"],
+    ["Référence", params.reference],
+  ].filter((row): row is [string, string] => Boolean(row[1]));
 
-  const html = `
-    <!DOCTYPE html>
-    <html lang="fr">
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>${subject}</title>
-    </head>
-    <body style="margin: 0; padding: 30px 10px; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);">
-        
-        <!-- HEADER WITH PROMINENT COMPANY BRANDING -->
-        <tr>
-          <td style="background-color: #062653; padding: 28px 32px; text-align: left;">
-            <table width="100%" border="0" cellpadding="0" cellspacing="0">
-              <tr>
-                <td>
-                  <table border="0" cellpadding="0" cellspacing="0" style="margin-bottom: 10px;">
-                    <tr>
-                      <td style="background-color: #FF7900; color: #ffffff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
-                        ${company}
-                      </td>
-                      <td style="padding-left: 8px;">
-                        <span style="background-color: rgba(255,255,255,0.15); color: #34d399; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 6px; letter-spacing: 0.5px;">
-                          DÉCISION ADMINISTRATIVE
-                        </span>
-                      </td>
-                    </tr>
-                  </table>
-                  <h1 style="margin: 0; color: #ffffff; font-size: 21px; font-weight: 700; letter-spacing: -0.2px;">
-                    Revalorisation Salariale
-                  </h1>
-                  <p style="margin: 6px 0 0 0; color: #94a3b8; font-size: 12px;">
-                    Entreprise : <strong style="color: #ffffff;">${company}</strong>
-                    ${params.branchName ? ` • Succursale : <strong style="color: #ffffff;">${params.branchName}</strong>` : ""}
-                    • Réf. ${params.reference}
-                  </p>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-
-        <!-- BODY CONTENT -->
-        <tr>
-          <td style="padding: 32px;">
-            <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.6; color: #334155;">
-              Bonjour <strong>${params.employeeName}</strong>,
-            </p>
-            <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #475569;">
-              Nous avons le plaisir de vous informer que votre rémunération au sein de l'entreprise <strong>${company}</strong>${params.branchName ? ` (Succursale : <strong>${params.branchName}</strong>)` : ""} a été officiellement revalorisée par la Direction.
-            </p>
-
-            <!-- SALARY HIGHLIGHT CARD -->
-            <table width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #f0fdf4; border: 2px solid #bbf7d0; border-radius: 14px; margin-bottom: 24px; text-align: center;">
-              <tr>
-                <td style="padding: 24px 20px;">
-                  <span style="font-size: 11px; font-weight: 800; color: #166534; text-transform: uppercase; letter-spacing: 0.5px;">
-                    NOUVEAU SALAIRE ATTRIBUÉ • ${company.toUpperCase()}
-                  </span>
-                  <div style="font-size: 32px; font-weight: 800; color: #047857; margin: 8px 0 4px 0;">
-                    ${params.newSalary} <span style="font-size: 20px; font-weight: 600;">${params.currency}</span>
-                  </div>
-                  <div style="font-size: 12px; color: #64748b; margin-top: 6px;">
-                    Ancien salaire : <span style="text-decoration: line-through;">${params.previousSalary} ${params.currency}</span>
-                  </div>
-                </td>
-              </tr>
-            </table>
-
-            <!-- DETAILS TABLE WITH COMPANY & BRANCH -->
-            <table width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; margin-bottom: 24px;">
-              <tr>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #64748b; width: 40%;">Entreprise employeur :</td>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 700; color: #062653;">${company}</td>
-              </tr>
-              ${params.branchName ? `
-              <tr>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #64748b;">Succursale :</td>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 600; color: #1e293b;">${params.branchName}</td>
-              </tr>
-              ` : ""}
-              <tr>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #64748b;">Date d'effet :</td>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 600; color: #1e293b;">${params.effectiveDate}</td>
-              </tr>
-              ${params.reason ? `
-              <tr>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #64748b;">Motif / Décision :</td>
-                <td style="padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 600; color: #1e293b;">${params.reason}</td>
-              </tr>
-              ` : ""}
-              <tr>
-                <td style="padding: 12px 18px; font-size: 13px; color: #64748b;">Attribué par :</td>
-                <td style="padding: 12px 18px; font-size: 13px; font-weight: 600; color: #1e293b;">${params.decidedBy || "Direction Générale"} (${company})</td>
-              </tr>
-            </table>
-
-            <!-- OFFICIAL DOCUMENT CERTIFICATE NOTICE -->
-            <div style="background-color: #f1f5f9; border-left: 4px solid #062653; padding: 14px 18px; border-radius: 8px; margin: 0 0 20px 0; font-size: 12px; color: #334155; line-height: 1.55;">
-              📄 <strong>Document officiel signé :</strong> La décision administrative officielle portant le visa et la signature de la Direction de <strong>${company}</strong> a été émise et versée à votre dossier du personnel.
-            </div>
-
-            <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #475569;">
-              Cette modification a été enregistrée dans votre dossier professionnel. Nous vous remercions pour votre contribution et votre engagement continu au sein de <strong>${company}</strong>.
-            </p>
-          </td>
-        </tr>
-
-        <!-- FOOTER -->
-        <tr>
-          <td style="background-color: #f8fafc; padding: 18px 32px; border-top: 1px solid #e2e8f0; text-align: center;">
-            <p style="margin: 0; font-size: 12px; font-weight: 700; color: #062653;">
-              Direction des Ressources Humaines • ${company}
-            </p>
-            <p style="margin: 4px 0 0 0; font-size: 10px; color: #94a3b8;">
-              Notification officielle et confidentielle générée via le système RKonekte
-            </p>
-          </td>
-        </tr>
-
+  const html = renderTransactionalEmailLayout({
+    title: subject,
+    preheader,
+    companyLabel: company,
+    bodyHtml: `
+      <p style="margin:0 0 14px;color:#0f172a;font-size:15px">${escapeEmailHtml(greeting)}</p>
+      <p style="margin:0 0 14px">${escapeEmailHtml(preheader)}</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+        <tr><td style="padding:12px 16px;font-size:13px;color:#334155">
+          ${details.map(([label, value]) => `<div style="margin:4px 0">${label} · <strong>${escapeEmailHtml(value)}</strong></div>`).join("")}
+        </td></tr>
       </table>
-    </body>
-    </html>
-  `;
-  return { subject, html };
+      <p style="margin:0">${closing}</p>`,
+    footerText,
+  });
+  const text = [
+    greeting, "", preheader, "",
+    ...details.map(([label, value]) => `${label} · ${value}`),
+    "", closing, "", "--", footerText,
+  ].join("\n");
+  return { subject, html, text };
 }
 
 function escapeEmailHtml(input: string): string {

@@ -1,8 +1,9 @@
-import { PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument } from "pdf-lib";
 
 export interface StampSignatureOptions {
   pdfDataUrlOrBytes: string | Uint8Array;
   signatureDataUrl: string;
+  companyLogo?: string | null;
   signerName: string;
   signerRole?: string;
   date?: string;
@@ -14,7 +15,7 @@ export interface StampSignatureOptions {
 /**
  * Convertit un SVG ou une image en dataURL PNG via canvas si exécuté dans le navigateur.
  */
-async function ensurePngSignature(dataUrl: string): Promise<string> {
+async function ensurePngImage(dataUrl: string): Promise<string> {
   if (dataUrl.startsWith("data:image/png;base64,")) {
     return dataUrl;
   }
@@ -26,8 +27,8 @@ async function ensurePngSignature(dataUrl: string): Promise<string> {
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(img.naturalWidth || 320, 320);
-      canvas.height = Math.max(img.naturalHeight || 120, 120);
+      canvas.width = img.naturalWidth || 320;
+      canvas.height = img.naturalHeight || 120;
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -70,6 +71,49 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64");
 }
 
+// L’éditeur marque aussi les PDF dont le logo fait déjà partie de la feuille.
+async function addCompanyHeader(doc: PDFDocument, logo: string) {
+  if (doc.getKeywords()?.includes("RKCompanyLogo")) return;
+  const page = doc.getPages()[0];
+  if (!page) throw new Error("PDF sans page");
+  const png = await ensurePngImage(logo);
+  const image = png.startsWith("data:image/jpeg")
+    ? await doc.embedJpg(png)
+    : await doc.embedPng(png);
+
+  // Agrandir la marge supérieure visible sans déplacer le texte ou les annotations.
+  const angle = ((page.getRotation().angle % 360) + 360) % 360;
+  const crop = page.getCropBox();
+  const media = page.getMediaBox();
+  const width = angle % 180 ? crop.height : crop.width;
+  const band = Math.min(56, width * 0.12);
+  const size = image.scaleToFit(width * 0.28, band * 0.72);
+  const gap = (band - size.height) / 2;
+  const inset = width * 0.06;
+  const extend = (box: typeof crop): [number, number, number, number] => [
+    box.x - (angle === 90 ? band : 0),
+    box.y - (angle === 180 ? band : 0),
+    box.width + (angle % 180 ? band : 0),
+    box.height + (angle % 180 ? 0 : band),
+  ];
+  page.setMediaBox(...extend(media));
+  page.setCropBox(...extend(crop));
+  const { x, y, height } = crop;
+  const right = x + crop.width;
+  const position = angle === 90 ? { x: x - gap, y: y + inset }
+    : angle === 180 ? { x: right - inset, y: y - gap }
+    : angle === 270 ? { x: right + gap, y: y + height - inset }
+    : { x: x + inset, y: y + height + gap };
+  page.drawImage(image, { ...position, ...size, rotate: degrees(angle) });
+  doc.setKeywords([doc.getKeywords() || "", "RKCompanyLogo"]);
+}
+
+export async function brandUploadedPdf(dataUrl: string, logo: string) {
+  const doc = await PDFDocument.load(base64ToUint8Array(dataUrl));
+  await addCompanyHeader(doc, logo);
+  return doc.saveAsBase64({ dataUri: true });
+}
+
 /**
  * Incruste physiquement la signature manuscrite et le visa d'approbation officiel
  * directement sur la feuille du document PDF aux coordonnées choisies par l'administrateur.
@@ -77,6 +121,7 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
 export async function stampSignatureOnPdf({
   pdfDataUrlOrBytes,
   signatureDataUrl,
+  companyLogo,
   signerName,
   signerRole,
   date,
@@ -103,7 +148,7 @@ export async function stampSignatureOnPdf({
   const { width: pageWidth, height: pageHeight } = page.getSize();
 
   // 2. Préparer l'image de la signature (en PNG transparent)
-  const pngDataUrl = await ensurePngSignature(signatureDataUrl);
+  const pngDataUrl = await ensurePngImage(signatureDataUrl);
   const sigBytes = base64ToUint8Array(pngDataUrl);
   let pngImage;
   try {
@@ -148,6 +193,7 @@ export async function stampSignatureOnPdf({
   }
 
   // 4. Sauvegarder le document PDF modifié
+  if (companyLogo) await addCompanyHeader(pdfDoc, companyLogo);
   const modifiedBytes = await pdfDoc.save();
   return `data:application/pdf;base64,${uint8ArrayToBase64(modifiedBytes)}`;
 }

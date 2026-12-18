@@ -146,3 +146,8 @@ export const ALL_ALLOWED_PERMS: Record<ModuleKey, TabPermission> = {
   configuration: { view: true, create: true, edit: true, delete: true },
   broadcast: { view: true, create: true, edit: true, delete: true },
 };
+
+export function canViewTab(permission: TabPermission | undefined, tab: string, fallback: boolean) {
+  if (!permission) return fallback;
+  return permission.view === true && (!permission.subTabs || permission.subTabs.includes(tab));
+}

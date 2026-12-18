@@ -91,13 +91,6 @@ export default function FinancialReportsPage() {
 
   // 1. Initial Data Load
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const savedName = localStorage.getItem("rk_company_name");
-      if (savedName) setCompanyName(savedName);
-      const savedLogo = localStorage.getItem("rk_company_logo");
-      if (savedLogo) setCompanyLogo(savedLogo);
-    }
-
     async function initPage() {
       setLoading(true);
       try {
@@ -1542,6 +1535,7 @@ export default function FinancialReportsPage() {
               </div>
             ) : (
               <div id="printable-matrix-table" className="overflow-x-auto print:overflow-visible">
+                {companyLogo && <img src={companyLogo} alt={companyName} className="mb-3 hidden h-12 max-w-40 object-contain print:block" />}
                 <table className="w-full text-left text-xs border-collapse print:text-[11px] print:w-full">
                   <thead className="bg-[#062653] text-white text-[11px] uppercase font-bold tracking-wider">
                     <tr>

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
-import { setSessionCookie } from "@/lib/auth/session";
 import { getUserById, updateUserRole } from "@/lib/services/users";
 import { listOrgRoles, matchOrgRole } from "@/lib/services/roles";
 import { SYSTEM_USER_ROLES, updateUserRoleSchema } from "@/lib/validation/schemas";
@@ -12,6 +11,13 @@ export async function PATCH(
   try {
     const { user: sessionUser, organizationId } = await requireTenantUser();
     const { id } = await params;
+
+    if (id === sessionUser.id) {
+      return NextResponse.json(
+        { error: "Vous ne pouvez pas modifier vos propres accès." },
+        { status: 403 }
+      );
+    }
 
     // 1. Resolve live acting user & verify active status
     const liveActingUser = await getUserById(sessionUser.id);
@@ -140,16 +146,6 @@ export async function PATCH(
       resolvedRole,
       permissionsPayload
     );
-
-    // Synchronize session cookie immediately if the acting user updated their own role
-    if (id === sessionUser.id && updatedUser.role !== sessionUser.role) {
-      try {
-        await setSessionCookie({
-          ...sessionUser,
-          role: updatedUser.role,
-        });
-      } catch (_) {}
-    }
 
     return NextResponse.json({
       success: true,

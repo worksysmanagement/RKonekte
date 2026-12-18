@@ -259,7 +259,7 @@ export default function EmployeeRequestStatusPage() {
               </div>
 
               <div className="text-right">
-                <span className="inline-block px-3 py-1 bg-slate-100 border border-slate-300 rounded-lg font-mono font-bold text-xs text-[#062653]">
+                <span className="inline-block py-1 font-mono font-bold text-xs text-[#062653]">
                   {request.requestNumber}
                 </span>
                 <p className="text-[10px] text-slate-500 mt-1">

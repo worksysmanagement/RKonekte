@@ -24,18 +24,19 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => ({}));
-    const channel = (body.channel as "whatsapp" | "email" | "both") || "both";
+    const channel = body?.channel;
+    if (channel !== "email") {
+      return NextResponse.json({ error: "Canal de notification invalide." }, { status: 400 });
+    }
 
-    const res = await resendSalaryNotification(organizationId, id, channel);
+    const res = await resendSalaryNotification(organizationId, id);
     if (!res.success) {
       return NextResponse.json({ error: res.error || "Échec de renvoi." }, { status: 400 });
     }
 
     return NextResponse.json({
       success: true,
-      whatsappSent: res.whatsappSent,
       emailSent: res.emailSent,
-      whatsappDirectUrl: res.whatsappDirectUrl,
     });
   } catch (err) {
     return handleApiError(err);

@@ -1,5 +1,6 @@
 "use client";
 
+import { salaryAmount, salaryDifference } from "@/lib/utils/salary-amount";
 import React from "react";
 
 export interface SalaryAdjustmentData {
@@ -8,7 +9,6 @@ export interface SalaryAdjustmentData {
   employeeNumber: string;
   department?: string;
   branch?: string;
-  phone?: string;
   email?: string;
   previousSalary: string;
   newSalary: string;
@@ -41,12 +41,9 @@ export const SalaryRevisionDocument = React.forwardRef<
   },
   ref
 ) {
-  // Compute salary difference and percentage if possible
-  const prevNum = parseFloat(adjustment.previousSalary.replace(/[^0-9.-]+/g, "")) || 0;
-  const newNum = parseFloat(adjustment.newSalary.replace(/[^0-9.-]+/g, "")) || 0;
-  const diff = newNum - prevNum;
-  const percent = prevNum > 0 ? Math.round((diff / prevNum) * 100) : 0;
-  const diffFormatted = diff > 0 ? `+${diff.toLocaleString("fr-FR")}` : `${diff.toLocaleString("fr-FR")}`;
+  const prevNum = salaryAmount(adjustment.previousSalary);
+  const newNum = salaryAmount(adjustment.newSalary);
+  const change = prevNum && newNum !== null ? salaryDifference(prevNum, newNum, adjustment.currency) : null;
 
   return (
     <div
@@ -250,16 +247,7 @@ export const SalaryRevisionDocument = React.forwardRef<
 
           <div>
             <span style={{ color: "#64748b", display: "block", fontSize: "10px", textTransform: "uppercase", fontWeight: 600 }}>
-              Téléphone / Contact WhatsApp
-            </span>
-            <span style={{ color: "#047857", fontWeight: 600, fontFamily: "monospace" }}>
-              {adjustment.phone || "Non renseigné"}
-            </span>
-          </div>
-
-          <div>
-            <span style={{ color: "#64748b", display: "block", fontSize: "10px", textTransform: "uppercase", fontWeight: 600 }}>
-              Adresse Email Professionnelle
+              Adresse e-mail professionnelle
             </span>
             <span style={{ color: "#1d4ed8", fontWeight: 600 }}>
               {adjustment.email || "Non renseigné"}
@@ -329,7 +317,7 @@ export const SalaryRevisionDocument = React.forwardRef<
                 {adjustment.newSalary} {adjustment.currency}
               </td>
               <td style={{ padding: "10px 12px", borderBottom: "1px solid #E2E8F0", color: "#047857", fontWeight: 700 }}>
-                {diff > 0 ? `${diffFormatted} ${adjustment.currency} (${percent > 0 ? `+${percent}%` : ""})` : "Ajustement"}
+                {change || "Attribution"}
               </td>
               <td style={{ padding: "10px 12px", borderBottom: "1px solid #E2E8F0", fontWeight: 700, color: "#062653" }}>
                 {adjustment.effectiveDate}

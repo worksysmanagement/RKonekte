@@ -1,5 +1,7 @@
 "use client";
 
+import { useOrganizationBrand } from "@/components/admin/OrganizationBrand";
+
 import React, { useState, useEffect, useRef } from "react";
 import {
   Calendar,
@@ -91,6 +93,7 @@ export function EmployeeLeaveView({
   const [activeTab, setActiveTab] = useState<"form" | "history">("form");
   const [profile, setProfile] = useState<EmployeeProfile | null>(() => getCachedProfile());
   const [myRequests, setMyRequests] = useState<LeaveRequestItem[]>([]);
+  const { logoUrl, name: companyName } = useOrganizationBrand();
   const [loadingProfile, setLoadingProfile] = useState(() => !getCachedProfile());
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [deletingRequestId, setDeletingRequestId] = useState<string | null>(null);
@@ -316,10 +319,6 @@ export function EmployeeLeaveView({
           if (!fullReq.employeeSignature && uploadedSignature) {
             fullReq.employeeSignature = uploadedSignature;
           }
-        }
-        // Fallback logo entreprise
-        if (!fullReq.organizationLogo && typeof window !== "undefined") {
-          fullReq.organizationLogo = localStorage.getItem("rk_company_logo") || undefined;
         }
         setSelectedRequest(fullReq);
       } else {
@@ -651,7 +650,12 @@ export function EmployeeLeaveView({
       {/* TAB 1: FORMULAIRE OFFICIEL DE L'ENTREPRISE */}
       {activeTab === "form" && (
         <div className="bg-white rounded-2xl shadow-xs p-6 md:p-8 animate-in fade-in">
-          {/* Titre officiel du formulaire */}
+          {logoUrl && (
+            <div className="mb-4 flex items-center gap-3 text-sm font-semibold text-[#062653]">
+              <img src={logoUrl} alt="" className="h-14 max-w-32 object-contain" />
+              {companyName}
+            </div>
+          )}
           <div className="mb-6 pb-4">
             <h2 className="text-xl font-bold text-[#062653] tracking-tight">
               Formulaire de Demande de Congé
@@ -1184,16 +1188,16 @@ export function EmployeeLeaveView({
                 <div className="pb-3 border-b border-slate-200">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-3.5">
-                      {selectedRequest.organizationLogo && (
+                      {logoUrl && (
                         <img
-                          src={selectedRequest.organizationLogo}
+                          src={logoUrl}
                           alt={selectedRequest.organizationName || "Logo Entreprise"}
                           className="max-h-14 max-w-[190px] object-contain drop-shadow-xs"
                         />
                       )}
                       <div>
                         <h2 className="text-base sm:text-lg font-black uppercase tracking-wide text-[#062653]">
-                          {selectedRequest.organizationName || "ENTREPRISE PARTENAIRE"}
+                          {companyName || selectedRequest.organizationName}
                         </h2>
                         <p className="text-[11px] text-slate-500 font-medium uppercase tracking-wider">
                           Direction des Ressources Humaines • Gestion des Absences & Congés
@@ -1202,7 +1206,7 @@ export function EmployeeLeaveView({
                     </div>
 
                     <div className="text-right">
-                      <span className="inline-block px-3 py-1 bg-slate-100 border border-slate-300 rounded-lg font-mono font-bold text-xs text-[#062653]">
+                      <span className="inline-block py-1 font-mono font-bold text-xs text-[#062653]">
                         {selectedRequest.requestNumber}
                       </span>
                       <p className="text-[10px] text-slate-500 mt-1">

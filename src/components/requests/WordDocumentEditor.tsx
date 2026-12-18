@@ -502,6 +502,8 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
           </style>
         </head>
         <body>
+          ${companyLogo && /^data:image\/(png|webp|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(companyLogo)
+            ? `<img src="${companyLogo}" height="56" alt="" />` : ""}
           <div style="margin-bottom: 24px;">
             <h3 style="margin: 0 0 16px 0; color: #062653; text-transform: uppercase;">
               OBJET : ${documentTitle}
@@ -547,6 +549,8 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
       }
 
       const paperEl = paperRef.current;
+      const logo = paperEl.querySelector<HTMLImageElement>("img[data-company-logo]");
+      if (logo) await logo.decode();
       const finalFileName = sanitizePdfFileName(
         documentTitle,
         "pdf",
@@ -581,6 +585,7 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
         format: "a4",
       });
 
+      if (companyLogo) pdf.setProperties({ keywords: "RKCompanyLogo" });
       const pageWidth = 210;
       const pageHeight = 297;
       const margin = 12;
@@ -1136,6 +1141,12 @@ export const WordDocumentEditor = forwardRef<WordDocumentEditorRef, WordDocument
             className="bg-white text-slate-900 shadow-xl border border-slate-300 w-full max-w-[800px] min-h-[1050px] p-8 sm:p-14 flex flex-col justify-between"
           >
             <div>
+              {companyLogo && (
+                <div className="mb-5 flex items-center gap-4 text-sm font-bold text-[#062653]">
+                  <img data-company-logo src={companyLogo} alt="" className="h-14 max-w-36 object-contain" />
+                  {companyName}
+                </div>
+              )}
               {/* 1. OBJET FORMEL SUR LA FEUILLE (Sans barre à gauche) */}
               <div className="mb-6 pb-2.5 border-b border-slate-200">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">

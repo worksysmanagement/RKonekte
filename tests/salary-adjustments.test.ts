@@ -1,11 +1,18 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   listSalaryAdjustments,
   createSalaryAdjustment,
   resendSalaryNotification,
   deleteSalaryAdjustment,
 } from "@/lib/services/salary-adjustments";
-import { buildWhatsAppSalaryRevisionMessage, generateWhatsAppDirectLink } from "@/lib/notifications/whatsapp";
+vi.mock("@/lib/services/organizations", () => ({ getOrganizationById: vi.fn() }));
+vi.mock("fs", () => {
+  let data = "[]";
+  return { default: {
+    existsSync: () => true, readFileSync: () => data,
+    writeFileSync: (_path: string, value: string) => { data = value; },
+  } };
+});
 import { generateSalaryRevisionEmail } from "@/lib/notifications/email";
 
 describe("Salary Adjustment & Notification System", () => {
@@ -17,31 +24,8 @@ describe("Salary Adjustment & Notification System", () => {
     expect(list.length).toBeGreaterThanOrEqual(0);
   });
 
-  it("builds formatted WhatsApp message and direct wa.me link with salary details", () => {
-    const message = buildWhatsAppSalaryRevisionMessage({
-      employeeFirstName: "Jean",
-      reference: "SAL-2026-003",
-      previousSalary: "50 000",
-      newSalary: "70 000",
-      currency: "HTG",
-      effectiveDate: "2026-11-01",
-      reason: "Promotion Responsable Équipe",
-      companyName: "RKonekte",
-    });
-
-    expect(message).toContain("Bonjour Jean");
-    expect(message).toContain("50 000 HTG");
-    expect(message).toContain("70 000 HTG");
-    expect(message).toContain("SAL-2026-003");
-    expect(message).toContain("Promotion Responsable Équipe");
-
-    const link = generateWhatsAppDirectLink("+509 3700 1234", message);
-    expect(link).toContain("https://wa.me/50937001234?text=");
-    expect(link).toContain(encodeURIComponent("SAL-2026-003"));
-  });
-
   it("generates structured HTML email for salary revision notification", () => {
-    const { subject, html } = generateSalaryRevisionEmail({
+    const { subject, html, text } = generateSalaryRevisionEmail({
       reference: "SAL-2026-003",
       employeeName: "Jean Kouassi",
       previousSalary: "50 000",
@@ -52,15 +36,18 @@ describe("Salary Adjustment & Notification System", () => {
       decidedBy: "Direction Générale",
     });
 
-    expect(subject).toContain("RÉVISION SALARIALE");
-    expect(subject).toContain("SAL-2026-003");
+    expect(subject).toBe("RKonekte | Mise à jour de votre rémunération");
+    expect(html).toContain("SAL-2026-003");
+    expect(text).toContain("SAL-2026-003");
+    expect(text).toContain("70 000 HTG");
+    expect(text).not.toContain("<table");
     expect(html).toContain("Jean Kouassi");
     expect(html).toContain("70 000");
     expect(html).toContain("50 000");
     expect(html).toContain("Promotion Responsable Équipe");
   });
 
-  it("creates a new salary adjustment with WhatsApp and Email tracking", async () => {
+  it("creates a new salary adjustment with email tracking only", async () => {
     const created = await createSalaryAdjustment(
       testOrgId,
       {
@@ -68,14 +55,12 @@ describe("Salary Adjustment & Notification System", () => {
         employeeNumber: "TEC-888",
         department: "Réseaux",
         branch: "Succursale Delmas",
-        phone: "+509 3888 9999",
         email: "marc.bamba@example.com",
         previousSalary: "60 000",
         newSalary: "80 000",
         currency: "HTG",
         effectiveDate: "2026-11-01",
         reason: "Revalorisation annuelle",
-        sendWhatsApp: true,
         sendEmail: true,
       },
       "Direction Générale"
@@ -84,11 +69,11 @@ describe("Salary Adjustment & Notification System", () => {
     expect(created.id).toMatch(/^SAL-\d{4}-\d{3}$/);
     expect(created.employeeName).toBe("Marc Bamba");
     expect(created.newSalary).toBe("80 000");
-    expect(created.whatsappDirectUrl).toBeDefined();
-    expect(created.whatsappDirectUrl).toContain("https://wa.me/50938889999");
+    expect(created).not.toHaveProperty("whatsappDirectUrl");
+    expect(created.emailSent).toBe(true);
 
     // Resend notification
-    const resendRes = await resendSalaryNotification(testOrgId, created.id, "whatsapp");
+    const resendRes = await resendSalaryNotification(testOrgId, created.id);
     expect(resendRes.success).toBe(true);
 
     // Delete

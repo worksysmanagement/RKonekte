@@ -1,5 +1,9 @@
 "use client";
 
+import { checkSignature } from "@/lib/utils/check-signature";
+
+import { useOrganizationBrand } from "@/components/admin/OrganizationBrand";
+
 import React, { useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -37,7 +41,7 @@ export default function AdminRequestDetailPage() {
   const id = params?.id as string;
 
   const [request, setRequest] = useState<any>(null);
-  const [companyLogo, setCompanyLogo] = useState<string | null>(null);
+  const { logoUrl: companyLogo } = useOrganizationBrand();
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,12 +112,6 @@ export default function AdminRequestDetailPage() {
       }
       const data = await res.json();
       setRequest(data.request);
-      if (data.request?.organizationLogo) {
-        setCompanyLogo(data.request.organizationLogo);
-      } else if (typeof window !== "undefined") {
-        const cached = localStorage.getItem("rk_company_logo");
-        if (cached) setCompanyLogo(cached);
-      }
       setAuditLogs(data.auditLogs || []);
       setNotifications(data.notifications || []);
     } catch (err) {
@@ -189,17 +187,6 @@ export default function AdminRequestDetailPage() {
         }
       } catch (_) {}
 
-      // Fallback: Check if the employee or user has a saved official signature in localStorage
-      if (typeof window !== "undefined") {
-        const userSig = localStorage.getItem("rkonekte_user_signature");
-        if (userSig) {
-          setRequest((prev: any) => ({
-            ...prev,
-            employeeSignature: userSig,
-            signatureMode: "upload",
-          }));
-        }
-      }
     }
   }, [request?.requestNumber, request?.employeeSignature]);
 
@@ -503,7 +490,7 @@ export default function AdminRequestDetailPage() {
             </div>
 
             <div className="text-right">
-              <span className="inline-block px-3 py-1 bg-slate-100 border border-slate-300 rounded-lg font-mono font-bold text-xs text-[#062653]">
+              <span className="inline-block py-1 font-mono font-bold text-xs text-[#062653]">
                 {request.requestNumber}
               </span>
               <p className="text-[10px] text-slate-500 mt-1">
@@ -889,7 +876,7 @@ export default function AdminRequestDetailPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setModalType("APPROVE")}
+                  onClick={async () => { if (await checkSignature("leave")) setModalType("APPROVE"); }}
                   className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-2 cursor-pointer active:scale-95"
                 >
                   <CheckCircle2 className="w-4 h-4" />

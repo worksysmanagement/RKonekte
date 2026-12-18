@@ -1,3 +1,5 @@
+import { salaryAmount } from "@/lib/utils/salary-amount";
+import { requireSignatureRight } from "@/lib/auth/signature-rights";
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantUser, handleApiError } from "@/lib/auth/guard";
 import {
@@ -60,6 +62,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    await requireSignatureRight(organizationId, user.id, "salary");
 
     if (!body.employeeName || !body.employeeNumber) {
       return NextResponse.json(
@@ -68,15 +71,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!body.newSalary || !body.newSalary.trim()) {
+    const salary = salaryAmount(body.newSalary);
+    const previous = salaryAmount(body.previousSalary || "0");
+    if (salary === null || salary <= 0 || previous === null) {
       return NextResponse.json(
-        { error: "Le nouveau montant de salaire est obligatoire." },
+        { error: "Vérifiez les montants. Le nouveau salaire doit être supérieur à zéro." },
         { status: 400 }
       );
     }
 
+    if (!["USD", "HTG"].includes(body.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(body.effectiveDate) ||
+        !Number.isFinite(Date.parse(body.effectiveDate)) ||
+        new Date(body.effectiveDate).toISOString().slice(0, 10) !== body.effectiveDate) {
+      return NextResponse.json({ error: "Devise ou date d’effet invalide." }, { status: 400 });
+    }
+    if (!body.signatureDataUrl?.startsWith("data:image/")) {
+      return NextResponse.json({ error: "La signature de la direction est requise." }, { status: 400 });
+    }
     const attributedBy = user.name || "Direction Générale";
 
+    if (body.sendEmail === true && (typeof body.email !== "string" || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(body.email.trim()))) {
+      return NextResponse.json({ error: "Adresse e-mail invalide." }, { status: 400 });
+    }
     const adjustment = await createSalaryAdjustment(
       organizationId,
       {
@@ -86,16 +102,14 @@ export async function POST(req: NextRequest) {
         department: body.department,
         branch: body.branch,
         companyName: body.companyName,
-        phone: body.phone,
         email: body.email,
-        previousSalary: body.previousSalary || "0",
-        newSalary: body.newSalary,
+        previousSalary: String(previous),
+        newSalary: String(salary),
         currency: body.currency || "HTG",
         effectiveDate: body.effectiveDate,
         reason: body.reason,
         signatureDataUrl: body.signatureDataUrl,
-        sendWhatsApp: body.sendWhatsApp !== false,
-        sendEmail: body.sendEmail !== false,
+        sendEmail: body.sendEmail === true,
       },
       attributedBy
     );
@@ -103,8 +117,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       adjustment,
-      whatsappDirectUrl: adjustment.whatsappDirectUrl,
-      whatsappSent: adjustment.whatsappSent,
       emailSent: adjustment.emailSent,
     });
   } catch (err) {

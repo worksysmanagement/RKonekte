@@ -1,5 +1,10 @@
 "use client";
 
+import { salaryAmount, salaryDifference } from "@/lib/utils/salary-amount";
+import { checkSignature } from "@/lib/utils/check-signature";
+
+import { useOrganizationBrand, useSignatureKey } from "@/components/admin/OrganizationBrand";
+
 import React, { useState, useEffect, useRef } from "react";
 import {
   PlusCircle,
@@ -9,20 +14,15 @@ import {
   Trash2,
   X,
   Send,
-  MessageSquare,
   Mail,
-  Calendar,
   Building2,
   User,
-  ExternalLink,
   ShieldAlert,
   Sparkles,
   FileDown,
   FileSignature,
   Upload,
   Printer,
-  RotateCcw,
-  Edit3,
   ArrowLeft,
 } from "lucide-react";
 import Link from "next/link";
@@ -35,6 +35,19 @@ import {
 } from "@/lib/utils/pdf";
 import { SalaryRevisionDocument } from "@/components/documents/SalaryRevisionDocument";
 
+function emptySalaryForm() {
+  const now = new Date();
+  return {
+    employeeId: "", employeeName: "", employeeNumber: "", department: "", branch: "",
+    email: "", previousSalary: "", newSalary: "", currency: "HTG",
+    effectiveDate: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
+    reason: "", sendEmail: false,
+  };
+}
+
+const field = "mt-1.5 block h-10 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 text-[13px] font-normal focus:border-[#426088] disabled:bg-slate-50";
+const label = "block min-w-0 text-xs font-medium text-slate-700";
+
 interface EmployeeOption {
   id: string;
   firstName: string;
@@ -45,7 +58,6 @@ interface EmployeeOption {
   branchId?: string | null;
   branch?: string | null;
   branchName?: string;
-  phone?: string;
   email?: string;
   salary?: string;
   currency?: string;
@@ -60,7 +72,6 @@ interface SalaryAdjustment {
   employeeNumber: string;
   department: string;
   branch: string;
-  phone?: string;
   email?: string;
   previousSalary: string;
   newSalary: string;
@@ -71,8 +82,6 @@ interface SalaryAdjustment {
   signatureDataUrl?: string;
   createdAt: string;
   status: "APPLIED" | "PENDING";
-  whatsappSent?: boolean;
-  whatsappDirectUrl?: string;
   emailSent?: boolean;
   lastNotifiedAt?: string;
 }
@@ -88,12 +97,8 @@ export default function SalaryRaiseRequestsPage() {
     }
     return "all";
   });
-  const [companyName, setCompanyName] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("rk_company_name") || "e-biznis";
-    }
-    return "e-biznis";
-  });
+  const signatureKey = useSignatureKey();
+  const { name: companyName, logoUrl } = useOrganizationBrand();
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showNewForm, setShowNewForm] = useState(false);
@@ -116,31 +121,24 @@ export default function SalaryRaiseRequestsPage() {
   const [notificationResult, setNotificationResult] = useState<{
     reference: string;
     employeeName: string;
-    phone?: string;
     email?: string;
-    whatsappDirectUrl?: string;
     emailSent?: boolean;
-    whatsappSent?: boolean;
     adjustment?: SalaryAdjustment;
   } | null>(null);
 
   // New salary attribution form
-  const [formData, setFormData] = useState({
-    employeeId: "",
-    employeeName: "",
-    employeeNumber: "",
-    department: "",
-    branch: "",
-    phone: "",
-    email: "",
-    previousSalary: "",
-    newSalary: "",
-    currency: "HTG",
-    effectiveDate: new Date().toISOString().split("T")[0],
-    reason: "Revalorisation annuelle et appréciation du rendement",
-    sendWhatsApp: true,
-    sendEmail: true,
-  });
+  const [formData, setFormData] = useState(emptySalaryForm);
+  const [loadingEmployees, setLoadingEmployees] = useState(true);
+  const [processingSignature, setProcessingSignature] = useState(false);
+  const [employeeError, setEmployeeError] = useState(false);
+  const hasStroke = useRef(false);
+  const amount = salaryAmount(formData.newSalary);
+  const previous = salaryAmount(formData.previousSalary);
+  const closeForm = () => {
+    setShowNewForm(false);
+    setFormData(emptySalaryForm());
+    setSignatureMode("upload");
+  };
 
   useEffect(() => {
     // 1. Fetch user role
@@ -162,12 +160,13 @@ export default function SalaryRaiseRequestsPage() {
 
     // 3. Fetch employees for dropdown
     fetch("/api/admin/employees")
-      .then((res) => (res.ok ? res.json() : []))
+      .then(res => { if (!res.ok) throw new Error(); return res.json(); })
       .then((data) => {
         const list = Array.isArray(data) ? data : data.employees || [];
         setEmployees(list);
       })
-      .catch(() => setEmployees([]));
+      .catch(() => setEmployeeError(true))
+      .finally(() => setLoadingEmployees(false));
 
     // 4. Fetch branches
     fetch("/api/admin/branches")
@@ -177,24 +176,10 @@ export default function SalaryRaiseRequestsPage() {
       })
       .catch(() => {});
 
-    // 4b. Fetch organization name
-    fetch("/api/admin/organization")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.organization?.name) {
-          setCompanyName(data.organization.name);
-          if (typeof window !== "undefined") {
-            localStorage.setItem("rk_company_name", data.organization.name);
-          }
-        }
-      })
-      .catch(() => {});
-
     // 5. Pre-load saved signature from localStorage if exists
     if (typeof window !== "undefined") {
       const savedSig =
-        localStorage.getItem("rk_admin_saved_signature") ||
-        localStorage.getItem("rkonekte_user_signature");
+        localStorage.getItem(signatureKey);
       if (savedSig) {
         setSignatureUrl(savedSig);
       }
@@ -205,6 +190,7 @@ export default function SalaryRaiseRequestsPage() {
       const bId = e.detail?.branchId;
       if (bId !== undefined) {
         setActiveBranchId(bId);
+        setFormData(emptySalaryForm());
       }
     };
     window.addEventListener("branchChange", handleBranchChange);
@@ -241,17 +227,7 @@ export default function SalaryRaiseRequestsPage() {
   const handleSelectEmployee = (empId: string) => {
     const emp = employees.find((e) => e.id === empId);
     if (!emp) {
-      setFormData((prev) => ({
-        ...prev,
-        employeeId: "",
-        employeeName: "",
-        employeeNumber: "",
-        department: "",
-        branch: "",
-        phone: "",
-        email: "",
-        previousSalary: "",
-      }));
+      setFormData(emptySalaryForm());
       return;
     }
 
@@ -268,10 +244,12 @@ export default function SalaryRaiseRequestsPage() {
       employeeNumber: emp.employeeNumber || "",
       department: emp.department || "Général",
       branch: resolvedBranch,
-      phone: emp.phone || "",
       email: emp.email || "",
-      previousSalary: emp.salary || prev.previousSalary || "0",
-      currency: emp.currency || prev.currency || "HTG",
+      previousSalary: String(emp.salary ?? ""),
+      newSalary: "",
+      reason: "",
+      sendEmail: false,
+      currency: emp.currency === "USD" ? "USD" : "HTG",
     }));
   };
 
@@ -280,18 +258,33 @@ export default function SalaryRaiseRequestsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    e.target.value = "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024) {
+      showSystemToast("Choisissez une image PNG, JPEG ou WebP de 4 Mo maximum.", "error");
+      return;
+    }
+    setProcessingSignature(true);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setProcessingSignature(false);
+      showSystemToast("Impossible de lire la signature.", "error");
+    };
     reader.onload = async (event) => {
       if (event.target?.result) {
         const raw = event.target.result as string;
         try {
           // Process transparent ink (removes paper shadows & photo background)
+          const image = new Image();
+          image.src = raw;
+          await image.decode();
           const transparent = await processTransparentImage(raw);
           setSignatureUrl(transparent);
-          localStorage.setItem("rk_admin_saved_signature", transparent);
+          try { localStorage.setItem(signatureKey, transparent); } catch {}
           showSystemToast("Signature de la direction importée et détourée avec succès !");
         } catch (_) {
-          setSignatureUrl(raw);
+          showSystemToast("Image de signature invalide.", "error");
+        } finally {
+          setProcessingSignature(false);
         }
       }
     };
@@ -299,48 +292,47 @@ export default function SalaryRaiseRequestsPage() {
   };
 
   // Canvas Drawing Handlers
-  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    setIsDrawing(true);
+  const signaturePoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = event.currentTarget;
     const rect = canvas.getBoundingClientRect();
-    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
-
-    ctx.beginPath();
-    ctx.moveTo(x, y);
+    return [
+      (event.clientX - rect.left) * canvas.width / rect.width,
+      (event.clientY - rect.top) * canvas.height / rect.height,
+    ] as const;
   };
 
-  const draw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  const startDrawing = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = event.currentTarget;
     const ctx = canvas.getContext("2d");
+    if (!ctx || !event.isPrimary || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    hasStroke.current = false;
+    setIsDrawing(true);
+    ctx.beginPath();
+    ctx.moveTo(...signaturePoint(event));
+  };
+
+  const draw = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!event.isPrimary || !isDrawing) return;
+    const ctx = event.currentTarget.getContext("2d");
     if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
-
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 3;
     ctx.lineCap = "round";
     ctx.strokeStyle = "#062653";
-    ctx.lineTo(x, y);
+    ctx.lineTo(...signaturePoint(event));
     ctx.stroke();
+    hasStroke.current = true;
   };
 
   const stopDrawing = () => {
     if (!isDrawing) return;
     setIsDrawing(false);
     const canvas = canvasRef.current;
-    if (canvas) {
+    if (canvas && hasStroke.current) {
       const dataUrl = canvas.toDataURL("image/png");
       setSignatureUrl(dataUrl);
       try {
-        localStorage.setItem("rk_admin_saved_signature", dataUrl);
+        localStorage.setItem(signatureKey, dataUrl);
       } catch (_) {}
     }
   };
@@ -352,6 +344,7 @@ export default function SalaryRaiseRequestsPage() {
       if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
     setSignatureUrl("");
+    try { localStorage.removeItem(signatureKey); } catch {}
   };
 
   // Download PDF Handler
@@ -363,7 +356,7 @@ export default function SalaryRaiseRequestsPage() {
       // Attach current signature if the adjustment record didn't have one saved
       const adjToRender: SalaryAdjustment = {
         ...adjustment,
-        signatureDataUrl: adjustment.signatureDataUrl || signatureUrl || undefined,
+        signatureDataUrl: adjustment.signatureDataUrl || undefined,
       };
 
       setPdfTargetAdjustment(adjToRender);
@@ -394,7 +387,7 @@ export default function SalaryRaiseRequestsPage() {
       setIsGeneratingPdf(true);
       const adjToRender: SalaryAdjustment = {
         ...adjustment,
-        signatureDataUrl: adjustment.signatureDataUrl || signatureUrl || undefined,
+        signatureDataUrl: adjustment.signatureDataUrl || undefined,
       };
       setPdfTargetAdjustment(adjToRender);
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -412,26 +405,39 @@ export default function SalaryRaiseRequestsPage() {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.employeeId || !formData.employeeName || !formData.newSalary.trim()) {
+    if (submitting || processingSignature) return;
+    if (!filteredEmployeesForAttribution.some(emp => emp.id === formData.employeeId) || !formData.employeeName) {
       showSystemToast("Veuillez sélectionner un employé et renseigner le nouveau salaire.", "error");
       return;
     }
 
+    if (!amount || (formData.previousSalary.trim() && previous === null)) {
+      showSystemToast("Vérifiez les salaires saisis. Le nouveau montant doit être positif.", "error");
+      return;
+    }
+    setSubmitting(true);
+    if (!(await checkSignature("salary"))) {
+      setSubmitting(false);
+      return;
+    }
     if (!signatureUrl || signatureUrl.trim().length === 0) {
+      setSubmitting(false);
       showSystemToast(
-        "Veuillez uploader ou tracer votre signature de Direction afin de certifier le document officiel PDF.",
+        "Importez ou tracez votre signature avant de confirmer.",
         "error"
       );
       return;
     }
 
     try {
-      setSubmitting(true);
       const res = await fetch("/api/admin/salary-adjustments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...formData,
+          email: formData.sendEmail ? formData.email.trim() : undefined,
+          newSalary: String(amount),
+          previousSalary: String(previous ?? 0),
           companyName,
           signatureDataUrl: signatureUrl,
         }),
@@ -452,34 +458,16 @@ export default function SalaryRaiseRequestsPage() {
       setNotificationResult({
         reference: createdAdjustment?.id || "SAL-2026",
         employeeName: formData.employeeName,
-        phone: formData.phone,
-        email: formData.email,
-        whatsappDirectUrl: data.whatsappDirectUrl,
+        email: formData.sendEmail ? formData.email : undefined,
         emailSent: data.emailSent,
-        whatsappSent: data.whatsappSent,
         adjustment: createdAdjustment,
       });
 
       // Reload list
       await loadSalaryAdjustments();
 
-      // Reset form (keep signature in memory)
-      setFormData({
-        employeeId: "",
-        employeeName: "",
-        employeeNumber: "",
-        department: "",
-        branch: "",
-        phone: "",
-        email: "",
-        previousSalary: "",
-        newSalary: "",
-        currency: "HTG",
-        effectiveDate: new Date().toISOString().split("T")[0],
-        reason: "Revalorisation annuelle et appréciation du rendement",
-        sendWhatsApp: true,
-        sendEmail: true,
-      });
+      setFormData(emptySalaryForm());
+      setSignatureMode("upload");
     } catch (err: any) {
       showSystemToast(err?.message || "Erreur réseau.", "error");
     } finally {
@@ -516,28 +504,25 @@ export default function SalaryRaiseRequestsPage() {
     }
   };
 
-  const handleResend = async (id: string, channel: "whatsapp" | "email" | "both") => {
+  const handleResend = async (id: string) => {
     try {
       showSystemToast("Envoi de la notification en cours...");
       const res = await fetch(`/api/admin/salary-adjustments/${id}/resend-notification`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel }),
+        body: JSON.stringify({ channel: "email" }),
       });
       const data = await res.json();
       if (!res.ok) {
-        showSystemToast(data.error || "Échec de renvoi.", "error");
+        showSystemToast("E-mail non envoyé. Réessayez plus tard.", "error");
+        await loadSalaryAdjustments();
         return;
       }
 
-      if (data.whatsappDirectUrl && channel !== "email") {
-        window.open(data.whatsappDirectUrl, "_blank");
-      }
-
-      showSystemToast("Notification transmise avec succès !");
+      showSystemToast("Message pris en charge par le service d’envoi. Livraison non confirmée.");
       await loadSalaryAdjustments();
     } catch (err: any) {
-      showSystemToast(err?.message || "Erreur lors de la transmission.", "error");
+      showSystemToast("E-mail non envoyé. Réessayez plus tard.", "error");
     }
   };
 
@@ -567,8 +552,8 @@ export default function SalaryRaiseRequestsPage() {
     if (activeBranchId === "all" || activeBranchId === "ALL") return true;
     const brObj = branches.find((b) => b.id === activeBranchId);
     return (
-      (emp as any).branchId === activeBranchId ||
-      (emp.branchName && (emp.branchName === activeBranchId || (brObj && emp.branchName === brObj.name)))
+      emp.branchId === activeBranchId ||
+      (!emp.branchId && [emp.branchName, emp.branch].some(value => value && (value === activeBranchId || value === brObj?.name)))
     );
   });
 
@@ -596,11 +581,10 @@ export default function SalaryRaiseRequestsPage() {
         <div className="p-4 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] text-left space-y-2">
           <div className="flex items-center gap-2 font-semibold text-[#062653]">
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>Processus automatique des rémunérations :</span>
+            <span>Notification de salaire</span>
           </div>
           <p className="text-[11px] text-[#64748B]">
-            Lorsqu'une revalorisation ou un nouveau salaire vous est attribué, vous recevez automatiquement une
-            notification officielle par <strong>WhatsApp</strong> et par <strong>Email</strong> avec la date d'effet.
+            Votre entreprise peut vous informer par e-mail de la date d’effet de votre nouveau salaire.
           </p>
         </div>
         <div className="pt-2">
@@ -616,7 +600,7 @@ export default function SalaryRaiseRequestsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex min-w-0 flex-col gap-6">
       {/* Hidden Offscreen Render Target for High-Quality PDF Generation */}
       <div
         style={{
@@ -632,6 +616,7 @@ export default function SalaryRaiseRequestsPage() {
           <SalaryRevisionDocument
             ref={pdfPrintRef}
             adjustment={pdfTargetAdjustment}
+            logoUrl={logoUrl || ""}
             companyName={pdfTargetAdjustment.companyName || companyName || "e-biznis"}
           />
         )}
@@ -639,399 +624,177 @@ export default function SalaryRaiseRequestsPage() {
 
       {/* Page Header */}
       {showNewForm ? (
-        <div className="space-y-6 pb-8">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setShowNewForm(false)}
-              className="p-2 bg-white shadow-xs rounded-xl hover:bg-[#F4F6F9] text-[#64748B] transition-colors cursor-pointer"
-              title="Retour à l'historique"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div>
-              <h1 className="text-2xl font-bold text-[#062653] tracking-tight">
-                Attribuer un nouveau salaire
-              </h1>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Sélectionnez un collaborateur, définissez sa nouvelle rémunération et apposez votre signature pour générer le PDF officiel et envoyer la notification.
-              </p>
+        <form onSubmit={handleCreateSubmit} className="mx-auto max-w-[1160px] pb-8 text-[#062653]">
+          <button type="button" onClick={closeForm} disabled={submitting}
+            className="mb-3 flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-500 hover:text-[#062653]">
+            <ArrowLeft className="size-4" /> Historique des salaires
+          </button>
+          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-5">
+            <h1 className="text-2xl font-semibold tracking-tight">Attribution de salaire</h1>
+            <p className="text-xs text-slate-500"><span className="text-red-600">*</span> Champs obligatoires</p>
+          </div>
+
+          <fieldset disabled={submitting} className="grid min-w-0 items-start gap-7 xl:grid-cols-[minmax(0,1fr)_350px] xl:gap-10">
+            <div className="min-w-0 space-y-6">
+              <section>
+                <label htmlFor="salary-employee" className="mb-2 block text-base font-semibold">
+                  Collaborateur <span className="text-sm text-red-600">*</span>
+                </label>
+                <select id="salary-employee" value={formData.employeeId} required
+                  disabled={loadingEmployees || !filteredEmployeesForAttribution.length}
+                  onChange={e => handleSelectEmployee(e.target.value)} className={field}>
+                  <option value="">{loadingEmployees ? "Chargement…" : "Choisir un collaborateur"}</option>
+                  {filteredEmployeesForAttribution.map(emp => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.firstName} {emp.lastName} — {emp.employeeNumber}
+                    </option>
+                  ))}
+                </select>
+                {!loadingEmployees && !filteredEmployeesForAttribution.length && (
+                  <p role="status" className="mt-2 text-xs text-slate-600">
+                    {employeeError ? "Impossible de charger les collaborateurs." : "Aucun collaborateur dans cette sélection."}
+                    {!employeeError && <Link href="/admin/employees/new" className="ml-2 underline">Ajouter un employé</Link>}
+                  </p>
+                )}
+                {formData.employeeId && (
+                  <p className="mt-2 break-words text-xs text-slate-500">
+                    {[formData.employeeNumber, formData.department, formData.branch].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+              </section>
+
+              <section className="border-t border-slate-200 pt-5">
+                <h2 className="mb-4 text-base font-semibold">Rémunération</h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className={label}>Salaire actuel
+                    <input inputMode="decimal" placeholder="Ex. 50 000" value={formData.previousSalary}
+                      className={field + " tabular-nums"}
+                      onChange={e => setFormData({ ...formData, previousSalary: e.target.value })} />
+                    {formData.previousSalary.trim() && previous === null && <span className="mt-1 block text-red-700">Montant invalide</span>}
+                  </label>
+                  <label className={label}>Nouveau salaire <span className="text-red-600">*</span>
+                    <input required inputMode="decimal" placeholder="Ex. 65 000" value={formData.newSalary}
+                      className={field + " tabular-nums"}
+                      onChange={e => setFormData({ ...formData, newSalary: e.target.value })} />
+                    {formData.newSalary && !amount && <span className="mt-1 block text-red-700">Saisissez un montant positif, par exemple 65 000,50.</span>}
+                  </label>
+                  <label className={label}>Devise
+                    <select className={field} value={formData.currency}
+                      onChange={e => setFormData({ ...formData, currency: e.target.value })}>
+                      <option value="HTG">HTG — Gourde haïtienne</option>
+                      <option value="USD">USD — Dollar américain</option>
+                    </select>
+                  </label>
+                  <label className={label}>Date d’effet <span className="text-red-600">*</span>
+                    <input type="date" required className={field} value={formData.effectiveDate}
+                      onChange={e => setFormData({ ...formData, effectiveDate: e.target.value })} />
+                  </label>
+                  <label className={label + " sm:col-span-2"}>Motif de l’attribution
+                    <textarea rows={2} placeholder="Ex. Promotion au poste de responsable de service"
+                      className="mt-1.5 block w-full resize-y rounded-md border border-slate-300 px-3 py-2 text-[13px] font-normal"
+                      value={formData.reason} onChange={e => setFormData({ ...formData, reason: e.target.value })} />
+                  </label>
+                </div>
+              </section>
+
+              <section className="border-t border-slate-200 pt-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-base font-semibold">Signature de la direction <span className="text-sm text-red-600">*</span></h2>
+                  <div className="flex gap-4 text-xs font-medium">
+                    {(["upload", "draw"] as const).map(mode => (
+                      <button type="button" key={mode} aria-pressed={signatureMode === mode} disabled={processingSignature}
+                        onClick={() => {
+                          if (mode === signatureMode) return;
+                          setSignatureMode(mode);
+                          if (mode === "draw") setSignatureUrl("");
+                        }}
+                        className={`cursor-pointer border-b-2 py-1 ${signatureMode === mode ? "border-emerald-600 text-emerald-700" : "border-transparent text-slate-500"}`}>
+                        {mode === "upload" ? "Importer" : "Tracer"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {signatureMode === "draw" ? (
+                  <div>
+                    <canvas ref={canvasRef} width={900} height={180} aria-label="Tracer votre signature"
+                      onPointerDown={startDrawing} onPointerMove={draw} onPointerUp={stopDrawing}
+                      onPointerCancel={stopDrawing} onLostPointerCapture={stopDrawing}
+                      className="block h-32 w-full touch-none cursor-crosshair rounded-md border border-slate-300 bg-white" />
+                    <div className="mt-2 flex justify-between gap-2 text-xs text-slate-500">
+                      Signez avec la souris ou le doigt.
+                      <button type="button" onClick={clearDrawing} className="cursor-pointer underline">Effacer</button>
+                    </div>
+                  </div>
+                ) : signatureUrl ? (
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-4 py-2">
+                    <img src={signatureUrl} alt="Signature à apposer" className="h-20 min-w-0 max-w-[65%] object-contain" />
+                    <button type="button" onClick={clearDrawing} className="cursor-pointer text-xs text-slate-600 underline">Retirer</button>
+                  </div>
+                ) : (
+                  <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs hover:border-emerald-600 focus-within:ring-2">
+                    <Upload className="size-5 text-slate-500" />
+                    <span className="font-medium">{processingSignature ? "Traitement…" : "Choisir une image de signature"}</span>
+                    <span className="text-[11px] text-slate-500">PNG, JPEG ou WebP · 4 Mo maximum</span>
+                    <input type="file" className="sr-only" disabled={processingSignature} accept="image/png,image/jpeg,image/webp" onChange={handleSignatureFileUpload} />
+                  </label>
+                )}
+              </section>
             </div>
-          </div>
 
-          <div className="bg-white rounded-2xl p-6 sm:p-8 lg:p-10 shadow-xs">
-            <form onSubmit={handleCreateSubmit} className="space-y-6 sm:space-y-8">
-              {/* 1. COLLABORATEUR CONCERNÉ */}
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xs font-bold text-[#062653] uppercase tracking-wider">
-                    1. Collaborateur concerné
-                  </h3>
-                  <span className="text-[11px] text-red-600 font-semibold">
-                    * Champs requis
-                  </span>
+            <aside className="min-w-0 rounded-xl border border-slate-200 bg-white xl:sticky xl:top-1">
+              <div className="rounded-t-xl bg-slate-50 p-5">
+                <h2 className="text-base font-semibold">Récapitulatif</h2>
+                <p className="mt-3 break-words text-[13px] text-slate-600">{formData.employeeName || "Aucun collaborateur sélectionné"}</p>
+                <div aria-live="polite" className="mt-1 break-words text-2xl font-semibold tabular-nums tracking-tight">
+                  {amount ? amount.toLocaleString("fr-FR") : "—"} <span className="text-sm font-medium">{formData.currency}</span>
                 </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Sélectionner le collaborateur <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={formData.employeeId}
-                      onChange={(e) => handleSelectEmployee(e.target.value)}
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white font-medium cursor-pointer"
-                      required
-                    >
-                      <option value="">-- Choisir un employé dans la liste --</option>
-                      {(filteredEmployeesForAttribution.length > 0 ? filteredEmployeesForAttribution : employees).map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.firstName} {emp.lastName} ({emp.employeeNumber}) — {emp.department || "Général"}
-                        </option>
-                      ))}
-                    </select>
-                    {employees.length === 0 && (
-                      <p className="text-[11px] text-[#64748B] mt-1.5">
-                        Aucun employé enregistré pour l&apos;instant.{" "}
-                        <Link
-                          href="/admin/employees/new"
-                          className="text-[#FF7900] hover:underline font-semibold"
-                        >
-                          Ajouter un employé →
-                        </Link>
-                      </p>
-                    )}
-                  </div>
-
-                  {formData.employeeId && (
-                    <div className="p-4 bg-[#F4F6F9] rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                      <div>
-                        <span className="text-[#64748B] block text-[11px]">Matricule</span>
-                        <span className="font-bold text-[#062653] font-mono">
-                          {formData.employeeNumber || "—"}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block text-[11px]">Succursale / Dép.</span>
-                        <span className="font-bold text-[#062653]">
-                          {formData.branch || "Siège"} {formData.department ? `• ${formData.department}` : ""}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block text-[11px]">WhatsApp</span>
-                        <span className="font-semibold text-emerald-700">
-                          {formData.phone || "Non renseigné"}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[#64748B] block text-[11px]">Email</span>
-                        <span className="font-semibold text-blue-700 truncate block">
-                          {formData.email || "Non renseigné"}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {!!amount && !!previous && (
+                  <p className={`mt-1 text-xs font-medium ${amount >= previous ? "text-emerald-700" : "text-amber-800"}`}>
+                    {salaryDifference(previous, amount, formData.currency)}
+                  </p>
+                )}
+                <p className="mt-3 text-xs text-slate-600">
+                  {formData.effectiveDate ? "À compter du " + new Date(formData.effectiveDate + "T12:00:00").toLocaleDateString("fr-FR", { dateStyle: "long" }) : "Date à préciser"}
+                </p>
               </div>
-
-              {/* 2. RÉMUNÉRATION & DÉTAILS */}
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xs font-bold text-[#062653] uppercase tracking-wider">
-                    2. Rémunération &amp; Date d&apos;effet
-                  </h3>
+              <div className="space-y-4 border-t border-slate-200 p-5">
+                <div>
+                  <h2 className="text-sm font-semibold">Notifier le collaborateur</h2>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">Vérifiez les coordonnées avant l’envoi.</p>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Ancien Salaire
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.previousSalary}
-                      onChange={(e) => setFormData({ ...formData, previousSalary: e.target.value })}
-                      placeholder="Ex: 50 000"
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-emerald-800 mb-1.5">
-                      Nouveau Salaire <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.newSalary}
-                      onChange={(e) => setFormData({ ...formData, newSalary: e.target.value })}
-                      placeholder="Ex: 65 000"
-                      className="w-full h-11 px-3.5 bg-emerald-50 rounded-xl text-xs text-emerald-900 font-bold focus:bg-white font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Devise
-                    </label>
-                    <select
-                      value={formData.currency}
-                      onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white font-bold cursor-pointer"
-                    >
-                      <option value="HTG">HTG (Gourde)</option>
-                      <option value="USD">USD ($)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Date d&apos;effet <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={formData.effectiveDate}
-                      onChange={(e) => setFormData({ ...formData, effectiveDate: e.target.value })}
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Téléphone (WhatsApp)
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.phone}
-                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      placeholder="+509 3700 0000"
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1.5">
-                      Motif de la revalorisation
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.reason}
-                      onChange={(e) => setFormData({ ...formData, reason: e.target.value })}
-                      placeholder="Ex: Promotion, Réévaluation annuelle des performances..."
-                      className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-xs text-[#263445] focus:bg-white"
-                    />
-                  </div>
+                <div>
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px] font-medium">
+                    <input type="checkbox" className="size-4 accent-emerald-600" checked={formData.sendEmail}
+                      onChange={e => setFormData({ ...formData, sendEmail: e.target.checked })} />
+                    Envoyer un e-mail à l’enregistrement
+                  </label>
+                  {formData.sendEmail && <input type="email" aria-label="Adresse e-mail" required
+                    placeholder="nom@entreprise.com" value={formData.email} className={field}
+                    onChange={e => setFormData({ ...formData, email: e.target.value })} />}
                 </div>
+                {!formData.sendEmail && (
+                  <p className="text-xs text-slate-500">Aucun message ne sera envoyé.</p>
+                )}
               </div>
-
-              {/* 3. SIGNATURE OFFICIELLE & CANAUX DE NOTIFICATION */}
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xs font-bold text-[#062653] uppercase tracking-wider">
-                    3. Signature officielle &amp; Notifications
-                  </h3>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  {/* SIGNATURE SECTION */}
-                  <div className="p-4 sm:p-5 bg-[#F4F6F9] rounded-xl space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <FileSignature className="w-4 h-4 text-[#062653]" />
-                        <span className="text-xs font-bold text-[#062653]">
-                          Signature de la Direction (Pour le bas du PDF) *
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg shadow-2xs text-[10px]">
-                        <button
-                          type="button"
-                          onClick={() => setSignatureMode("upload")}
-                          className={`px-2.5 py-1 rounded font-bold transition-all cursor-pointer ${
-                            signatureMode === "upload"
-                              ? "bg-[#062653] text-white"
-                              : "text-[#64748B] hover:text-[#062653]"
-                          }`}
-                        >
-                          Uploader
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSignatureMode("draw")}
-                          className={`px-2.5 py-1 rounded font-bold transition-all cursor-pointer ${
-                            signatureMode === "draw"
-                              ? "bg-[#062653] text-white"
-                              : "text-[#64748B] hover:text-[#062653]"
-                          }`}
-                        >
-                          Tracer
-                        </button>
-                      </div>
-                    </div>
-
-                    {signatureMode === "upload" ? (
-                      <div>
-                        {signatureUrl ? (
-                          <div className="bg-white rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
-                            <div className="flex items-center gap-3">
-                              <div className="h-14 w-32 bg-[#F4F6F9] rounded-lg flex items-center justify-center p-1 overflow-hidden">
-                                <img
-                                  src={signatureUrl}
-                                  alt="Signature Direction"
-                                  className="max-h-full max-w-full object-contain"
-                                />
-                              </div>
-                              <div>
-                                <span className="text-xs font-bold text-emerald-800 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                  Signature prête pour le PDF
-                                </span>
-                                <p className="text-[11px] text-[#64748B]">
-                                  Sera apposée au bas de la page officielle.
-                                </p>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => setSignatureUrl("")}
-                              className="text-xs text-red-600 hover:text-red-700 font-semibold px-3 py-1.5 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer shrink-0"
-                            >
-                              Remplacer
-                            </button>
-                          </div>
-                        ) : (
-                          <label className="bg-white hover:bg-emerald-50/50 rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all shadow-2xs">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleSignatureFileUpload}
-                              className="hidden"
-                            />
-                            <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                              <Upload className="w-4 h-4" />
-                            </div>
-                            <div className="text-center">
-                              <span className="text-xs font-bold text-[#062653]">
-                                Cliquez pour uploader votre signature (photo ou scan)
-                              </span>
-                              <p className="text-[10px] text-[#64748B]">
-                                PNG, JPG, WebP — Détourage automatique du fond blanc
-                              </p>
-                            </div>
-                          </label>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <div className="rounded-xl overflow-hidden bg-white shadow-2xs">
-                          <canvas
-                            ref={canvasRef}
-                            width={520}
-                            height={110}
-                            onMouseDown={startDrawing}
-                            onMouseMove={draw}
-                            onMouseUp={stopDrawing}
-                            onMouseLeave={stopDrawing}
-                            onTouchStart={startDrawing}
-                            onTouchMove={draw}
-                            onTouchEnd={stopDrawing}
-                            className="w-full h-24 bg-white touch-none cursor-crosshair"
-                          />
-                        </div>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-[#64748B]">
-                            Signez ci-dessus avec la souris ou le doigt
-                          </span>
-                          <button
-                            type="button"
-                            onClick={clearDrawing}
-                            className="text-xs text-slate-600 hover:text-slate-900 font-medium px-2 py-0.5 bg-white hover:bg-slate-200 rounded cursor-pointer shadow-2xs"
-                          >
-                            Effacer le tracé
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* NOTIFICATION CHANNELS */}
-                  <div className="p-4 sm:p-5 bg-emerald-50/70 rounded-xl flex flex-col justify-between space-y-3">
-                    <div>
-                      <span className="text-xs font-bold text-emerald-900 block">
-                        Canaux de notification automatique à l&apos;employé
-                      </span>
-                      <p className="text-[11px] text-emerald-800/80 mt-0.5">
-                        Le collaborateur recevra automatiquement sa notification officielle de revalorisation dès l&apos;enregistrement.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-6 text-xs pt-2">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-emerald-950">
-                        <input
-                          type="checkbox"
-                          checked={formData.sendWhatsApp}
-                          onChange={(e) => setFormData({ ...formData, sendWhatsApp: e.target.checked })}
-                          className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4"
-                        />
-                        <MessageSquare className="w-4 h-4 text-emerald-600" />
-                        <span>WhatsApp</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-emerald-950">
-                        <input
-                          type="checkbox"
-                          checked={formData.sendEmail}
-                          onChange={(e) => setFormData({ ...formData, sendEmail: e.target.checked })}
-                          className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4"
-                        />
-                        <Mail className="w-4 h-4 text-blue-600" />
-                        <span>Email</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* SUBMIT BAR */}
-              <div className="pt-4 flex flex-col sm:flex-row items-center justify-end gap-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowNewForm(false)}
-                  className="w-full sm:w-auto px-5 py-3 bg-[#F4F6F9] text-[#64748B] rounded-xl text-xs font-semibold hover:bg-slate-200/70 transition-colors cursor-pointer"
-                >
-                  Annuler
+              <div className="border-t border-slate-200 p-5">
+                <button type="submit" disabled={submitting || processingSignature || !formData.employeeId || !amount || isDrawing}
+                  className="w-full cursor-pointer rounded-md bg-emerald-700 px-3 py-3 text-[13px] font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500">
+                  {submitting ? "Enregistrement…" : "Signer et enregistrer"}
                 </button>
-                <button
-                  type="submit"
-                  disabled={submitting || !formData.employeeId || !formData.newSalary.trim()}
-                  className="w-full sm:w-auto px-7 py-3 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {submitting ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Enregistrement...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Confirmer et Générer le PDF</span>
-                    </>
-                  )}
-                </button>
+                <button type="button" onClick={closeForm} className="mt-2 w-full cursor-pointer py-2 text-xs font-medium text-slate-600 hover:underline">Annuler</button>
               </div>
-            </form>
-          </div>
-        </div>
+            </aside>
+          </fieldset>
+        </form>
       ) : (
         <>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-[#062653] tracking-tight">
-                Attribution de Salaire
+                Attribution de salaire
               </h1>
               <p className="text-xs text-[#64748B] mt-1">
-                Attribution, revalorisation salariale, PDF professionnel signé et notifications WhatsApp / Email.
+                Consultez les salaires attribués et téléchargez les documents signés.
               </p>
             </div>
 
@@ -1104,11 +867,6 @@ export default function SalaryRaiseRequestsPage() {
                       <div className="font-semibold text-[#263445]">{req.employeeName}</div>
                       <div className="text-[11px] text-[#64748B] flex items-center gap-2">
                         <span>N° {req.employeeNumber}</span>
-                        {req.phone && (
-                          <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded font-mono">
-                            {req.phone}
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-5 py-4">
@@ -1126,26 +884,6 @@ export default function SalaryRaiseRequestsPage() {
                     <td className="px-5 py-4 text-[#263445] font-medium">{req.effectiveDate}</td>
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        {/* WhatsApp Status Badge */}
-                        {req.whatsappDirectUrl ? (
-                          <a
-                            href={req.whatsappDirectUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-xs"
-                            title="Ouvrir WhatsApp avec le message prêt"
-                          >
-                            <MessageSquare className="w-3 h-3" />
-                            <span>WhatsApp</span>
-                          </a>
-                        ) : req.phone ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600">
-                            <MessageSquare className="w-3 h-3 text-emerald-600" />
-                            <span>WhatsApp</span>
-                          </span>
-                        ) : null}
-
-                        {/* Email Status Badge */}
                         {req.email ? (
                           <span
                             className={`inline-flex items-center gap-1 text-[11px] font-bold ${
@@ -1153,12 +891,12 @@ export default function SalaryRaiseRequestsPage() {
                                 ? "text-blue-600"
                                 : "text-slate-400"
                             }`}
-                            title={req.emailSent ? "Email envoyé" : "Email non envoyé"}
+                            title="La réception du message n’est pas confirmée."
                           >
                             <Mail className="w-3 h-3 text-blue-600" />
-                            <span>{req.emailSent ? "Email envoyé" : "Email"}</span>
+                            <span>{req.emailSent ? "E-mail pris en charge" : req.emailSent === false ? "E-mail non envoyé" : "E-mail non confirmé"}</span>
                           </span>
-                        ) : null}
+                        ) : <span className="text-xs text-slate-500">Aucun envoi</span>}
                       </div>
                     </td>
                     <td className="px-5 py-4 text-right">
@@ -1173,19 +911,6 @@ export default function SalaryRaiseRequestsPage() {
                         >
                           <FileDown className="w-4 h-4 text-white shrink-0" />
                         </button>
-
-                        {/* WhatsApp Direct Action */}
-                        {req.whatsappDirectUrl && (
-                          <a
-                            href={req.whatsappDirectUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer"
-                            title="Envoyer via WhatsApp"
-                          >
-                            <MessageSquare className="w-4 h-4 text-white shrink-0" />
-                          </a>
-                        )}
 
                         {/* View Details */}
                         <button
@@ -1220,7 +945,7 @@ export default function SalaryRaiseRequestsPage() {
 
       {/* DETAIL MODAL */}
       {selectedAdjustment && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 overflow-y-auto bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4 animate-fadeIn max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
@@ -1274,12 +999,6 @@ export default function SalaryRaiseRequestsPage() {
                 <span>Attribué par :</span>
                 <span className="font-semibold text-[#263445]">{selectedAdjustment.attributedBy}</span>
               </div>
-              {selectedAdjustment.phone && (
-                <div className="flex justify-between text-[#64748B]">
-                  <span>WhatsApp :</span>
-                  <span className="font-semibold text-emerald-700">{selectedAdjustment.phone}</span>
-                </div>
-              )}
               {selectedAdjustment.email && (
                 <div className="flex justify-between text-[#64748B]">
                   <span>Email :</span>
@@ -1289,7 +1008,7 @@ export default function SalaryRaiseRequestsPage() {
             </div>
 
             {/* Signature Preview if Available */}
-            {(selectedAdjustment.signatureDataUrl || signatureUrl) && (
+            {(selectedAdjustment.signatureDataUrl) && (
               <div className="p-3 bg-[#F4F6F9] rounded-xl text-xs space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[#062653] font-bold text-[11px] flex items-center gap-1.5">
@@ -1300,7 +1019,7 @@ export default function SalaryRaiseRequestsPage() {
                 </div>
                 <div className="h-16 bg-white rounded-lg shadow-2xs flex items-center justify-center p-1 overflow-hidden">
                   <img
-                    src={selectedAdjustment.signatureDataUrl || signatureUrl}
+                    src={selectedAdjustment.signatureDataUrl}
                     alt="Signature Direction"
                     className="max-h-full max-w-[200px] object-contain"
                   />
@@ -1342,24 +1061,14 @@ export default function SalaryRaiseRequestsPage() {
                   <Printer className="w-3.5 h-3.5" />
                 </button>
 
-                {selectedAdjustment.phone && (
-                  <button
-                    type="button"
-                    onClick={() => handleResend(selectedAdjustment.id, "whatsapp")}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </button>
-                )}
                 {selectedAdjustment.email && (
                   <button
                     type="button"
-                    onClick={() => handleResend(selectedAdjustment.id, "email")}
+                    onClick={() => handleResend(selectedAdjustment.id)}
                     className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
                     <Mail className="w-3.5 h-3.5" />
-                    <span>Email</span>
+                    <span>Renvoyer l’e-mail</span>
                   </button>
                 )}
               </div>
@@ -1378,15 +1087,13 @@ export default function SalaryRaiseRequestsPage() {
 
       {/* SUCCESS & NOTIFICATION MODAL */}
       {notificationResult && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 animate-fadeIn text-center">
-            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
+        <div className="fixed inset-0 overflow-y-auto bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md max-h-full overflow-y-auto w-full p-6 space-y-4 animate-fadeIn text-center">
+            <img src="/success-check.png" alt="" className="mx-auto size-16 object-contain" />
 
             <div>
               <h3 className="text-base font-bold text-[#062653]">
-                Nouveau Salaire Attribué avec Succès !
+                Salaire enregistré
               </h3>
               <p className="text-xs text-[#64748B] mt-1">
                 La rémunération de <strong>{notificationResult.employeeName}</strong> a été enregistrée avec visa officiel.
@@ -1402,49 +1109,25 @@ export default function SalaryRaiseRequestsPage() {
                 className="w-full py-2.5 px-4 bg-[#062653] hover:bg-[#0c3977] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <FileDown className="w-4 h-4 text-emerald-400" />
-                <span>Télécharger la Notification Officielle (PDF Pro)</span>
+                <span>Télécharger le PDF signé</span>
               </button>
             )}
 
             <div className="p-3 bg-[#F4F6F9] rounded-xl text-xs text-left space-y-2">
+              {!notificationResult.email && <p>Aucun envoi demandé.</p>}
               {notificationResult.email && (
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#64748B]">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="flex min-w-0 items-center gap-1.5 text-[#64748B] [overflow-wrap:anywhere]">
                     <Mail className="w-3.5 h-3.5 text-blue-600" />
-                    Email ({notificationResult.email}) :
+                    E-mail ({notificationResult.email})
                   </span>
-                  <span className="font-bold text-emerald-700">
-                    {notificationResult.emailSent ? "Transmis ✓" : "Programmé"}
+                  <span className="font-medium text-slate-700">
+                    {notificationResult.emailSent ? "Pris en charge" : "Non envoyé"}
                   </span>
                 </div>
               )}
 
-              {notificationResult.phone && (
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#64748B]">
-                    <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                    WhatsApp ({notificationResult.phone}) :
-                  </span>
-                  <span className="font-bold text-emerald-700">
-                    Prêt
-                  </span>
-                </div>
-              )}
             </div>
-
-            {/* Direct WhatsApp Action Link */}
-            {notificationResult.whatsappDirectUrl && (
-              <a
-                href={notificationResult.whatsappDirectUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>Ouvrir WhatsApp pour confirmer l'envoi</span>
-                <ExternalLink className="w-3.5 h-3.5 ml-1" />
-              </a>
-            )}
 
             <button
               type="button"
