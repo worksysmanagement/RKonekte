@@ -1578,7 +1578,7 @@ function AuthContent() {
                           required
                           value={registerData.companyName}
                           onChange={handleRegisterChange}
-                          placeholder="Ex: Carib Tech Solutions S.A."
+                          placeholder="Ex: Technozi Haiti."
                           className="w-full h-10 px-3.5 bg-[#F4F6F9] rounded-xl text-sm font-medium text-[#263445] focus:bg-white outline-none transition-colors"
                         />
                       </div>

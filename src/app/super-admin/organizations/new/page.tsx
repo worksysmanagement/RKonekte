@@ -246,7 +246,7 @@ export default function NewOrganizationPage() {
                   required
                   value={formData.companyName}
                   onChange={handleChange}
-                  placeholder="Ex: Carib Tech Solutions S.A."
+                  placeholder="Ex: Technozi Haiti"
                   className="w-full h-11 px-3.5 bg-[#F4F6F9] rounded-xl text-sm font-medium text-[#263445] focus:bg-white outline-none transition-colors border border-transparent focus:border-slate-300"
                 />
               </div>
