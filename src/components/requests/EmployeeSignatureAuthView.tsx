@@ -1062,9 +1062,10 @@ export function EmployeeSignatureAuthView({
                               return;
                             }
                           }
+                          if (!pdfUrl) return;
                           setIsModalMaximized(true);
                           setPreviewPdf({
-                            url: pdfUrl || SAMPLE_PDF_DATA_URL,
+                            url: pdfUrl,
                             name: formatPdfDisplayTitle(req.pdfFileName, req.description),
                             description: req.description,
                             status: req.status,
