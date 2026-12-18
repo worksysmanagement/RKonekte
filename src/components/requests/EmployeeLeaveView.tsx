@@ -66,7 +66,6 @@ const LEAVE_TYPES = [
 ];
 
 const PROFILE_STORAGE_KEY = "rkonekte_cached_employee_profile";
-const HIDDEN_LEAVE_STORAGE_KEY = "rkonekte_hidden_leave_requests";
 
 function getCachedProfile(): EmployeeProfile | null {
   if (typeof window === "undefined") return null;
@@ -94,33 +93,30 @@ export function EmployeeLeaveView({
   const [myRequests, setMyRequests] = useState<LeaveRequestItem[]>([]);
   const [loadingProfile, setLoadingProfile] = useState(() => !getCachedProfile());
   const [loadingRequests, setLoadingRequests] = useState(false);
-  const [hiddenIds, setHiddenIds] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const saved = localStorage.getItem(HIDDEN_LEAVE_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [deletingRequestId, setDeletingRequestId] = useState<string | null>(null);
 
-  const handleHideFromView = (id: string, reqNum?: string) => {
-    if (
-      !confirm(
-        `Voulez-vous supprimer cette demande (${reqNum || id}) de votre affichage ?\n\nRemarque : Elle ne sera pas supprimée de la base de données et restera archivée dans le système.`
-      )
-    ) {
-      return;
-    }
-    const updated = [...hiddenIds, id];
-    setHiddenIds(updated);
+  const handleDeleteRequest = async (id: string, reqNum?: string) => {
+    if (!confirm(`Voulez-vous supprimer définitivement la demande ${reqNum || id} ? Elle ne sera plus visible par la Direction.`)) return;
+
+    setDeletingRequestId(id);
     try {
-      localStorage.setItem(HIDDEN_LEAVE_STORAGE_KEY, JSON.stringify(updated));
-    } catch (_) {}
-    showSystemToast(`La demande ${reqNum || id} a été retirée de votre interface.`);
+      const response = await fetch(`/api/admin/requests/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error || "La demande n'a pas pu être supprimée.");
+      setMyRequests((current) => current.filter((request) => request.id !== id));
+      try {
+        localStorage.setItem("rkonekte_leave_request_last_sync", `${id}:${Date.now()}`);
+      } catch (_) {}
+      window.dispatchEvent(new CustomEvent("rkonekte_leave_request_deleted", { detail: { id } }));
+      showSystemToast(`La demande ${reqNum || id} a été supprimée.`);
+    } catch (error) {
+      showSystemToast(error instanceof Error ? error.message : "La demande n'a pas pu être supprimée.", "error");
+    } finally {
+      setDeletingRequestId(null);
+    }
   };
 
-  const visibleRequests = myRequests.filter((r) => !hiddenIds.includes(r.id));
+  const visibleRequests = myRequests;
 
   // Form State (5 Sections Officielles)
   // Section 1 : Informations sur l'Employé
@@ -1659,12 +1655,12 @@ export function EmployeeLeaveView({
                             <span>Voir la feuille</span>
                           </button>
 
-                          {/* Bouton Supprimer : TOUJOURS EN ROUGE (Supprime de l'interface uniquement) */}
                           <button
                             type="button"
-                            onClick={() => handleHideFromView(req.id, req.requestNumber)}
-                            className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 active:bg-red-700 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
-                            title="Supprimer de mon affichage (ne supprime pas de la base de données)"
+                            onClick={() => handleDeleteRequest(req.id, req.requestNumber)}
+                            disabled={deletingRequestId === req.id}
+                            className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 active:bg-red-700 disabled:opacity-60 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer disabled:cursor-wait shrink-0"
+                            title="Supprimer la demande"
                           >
                             <Trash2 className="w-4 h-4 text-white shrink-0" />
                           </button>

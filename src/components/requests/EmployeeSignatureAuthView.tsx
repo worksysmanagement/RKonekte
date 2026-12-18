@@ -77,10 +77,6 @@ export interface SignatureAuthRequest {
 
 const STORAGE_KEY = "rkonekte_signature_auth_requests";
 const PROFILE_STORAGE_KEY = "rkonekte_cached_employee_profile";
-const HIDDEN_STORAGE_KEY = "rkonekte_hidden_signature_requests";
-
-export const SAMPLE_PDF_DATA_URL =
-  "data:application/pdf;base64,JVBERi0xLjQKJeLjz9MKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgNTk1IDg0Ml0vQ29udGVudHMgNCAwIFI+PmVuZG9iago0IDAgb2JqPDwvTGVuZ3RoIDU1Pj5zdHJlYW0KQVQKL0YxIDI0IFRmCjEwMCA3NTAgVGQKKEF1dG9yaXNhdGlvbiBkZSBTaWduYXR1cmUgUktvbmVrdGUpIFRqCkVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDUKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE4IDAwMDAwIG4gCjAwMDAwMDAwNjggMDAwMDAgbiAKMDAwMDAwMDEyNSAwMDAwMCBuIAowMDAwMDAwMjE5IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA1L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKMzI1CiUlRU9G";
 
 function deduplicateRequests(items: SignatureAuthRequest[]): SignatureAuthRequest[] {
   const byId = new Map<string, SignatureAuthRequest>();
@@ -132,34 +128,36 @@ export function EmployeeSignatureAuthView({
   const [profile, setProfile] = useState<EmployeeProfile | null>(() => getCachedProfile());
   const [userName, setUserName] = useState<string>("");
   const [myRequests, setMyRequests] = useState<SignatureAuthRequest[]>([]);
+  const [refreshingRequests, setRefreshingRequests] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(() => !getCachedProfile());
-  const [hiddenIds, setHiddenIds] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const saved = localStorage.getItem(HIDDEN_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch (_) {
-      return [];
-    }
-  });
+  const [deletingRequestId, setDeletingRequestId] = useState<string | null>(null);
 
-  const handleHideFromView = (id: string, name?: string) => {
-    if (
-      !confirm(
-        `Voulez-vous supprimer cette demande (${id}) de votre affichage ?\n\nRemarque : Elle ne sera pas supprimée de la base de données et restera accessible pour l'administration.`
-      )
-    ) {
-      return;
-    }
-    const updated = [...hiddenIds, id];
-    setHiddenIds(updated);
+  const handleDeleteRequest = async (id: string) => {
+    if (!confirm(`Voulez-vous supprimer définitivement la demande ${id} ? Elle sera également retirée de l'espace de la Direction.`)) return;
+
+    setDeletingRequestId(id);
     try {
-      localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify(updated));
-    } catch (_) {}
-    showSystemToast(`La demande ${id} a été retirée de votre interface.`);
+      const response = await fetch(`/api/admin/signature-auth/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error || "La demande n'a pas pu être supprimée.");
+
+      const updated = myRequests.filter((request) => request.id !== id);
+      setMyRequests(updated);
+      try {
+        const cachedRequests: SignatureAuthRequest[] = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cachedRequests.filter((request) => request.id !== id)));
+        localStorage.setItem("rkonekte_signature_last_sync", Date.now().toString());
+      } catch (_) {}
+      window.dispatchEvent(new CustomEvent("rkonekte_signature_updated", { detail: { id, deleted: true } }));
+      showSystemToast(`La demande ${id} a été supprimée.`);
+    } catch (error) {
+      showSystemToast(error instanceof Error ? error.message : "La demande n'a pas pu être supprimée.", "error");
+    } finally {
+      setDeletingRequestId(null);
+    }
   };
 
-  const visibleRequests = myRequests.filter((r) => !hiddenIds.includes(r.id));
+  const visibleRequests = myRequests;
 
   // Mode de document : soit rédigé en ligne (style Word), soit téléversé en PDF
   const [documentSource, setDocumentSource] = useState<"editor" | "upload">("editor");
@@ -179,6 +177,7 @@ export function EmployeeSignatureAuthView({
   const [description, setDescription] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submissionLockRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // PDF Preview Modal
@@ -274,7 +273,9 @@ export function EmployeeSignatureAuthView({
   }, []);
 
   // Load requests from server API with live synchronization & localStorage caching
-  const loadRequests = useCallback(async () => {
+  const loadRequests = useCallback(async (manualRefresh = false) => {
+    if (manualRefresh) setRefreshingRequests(true);
+    let serverErrorMessage = "";
     try {
       const q = new URLSearchParams();
       q.set("_t", Date.now().toString());
@@ -316,37 +317,28 @@ export function EmployeeSignatureAuthView({
             }));
             localStorage.setItem(STORAGE_KEY, JSON.stringify(lightList));
           } catch (_) {}
+          if (manualRefresh) {
+            showSystemToast("La liste des demandes a été actualisée.", "success");
+            setRefreshingRequests(false);
+          }
           return;
         }
+        serverErrorMessage = "Réponse invalide du serveur.";
+      } else {
+        const errorData = await res.json().catch(() => null);
+        serverErrorMessage = errorData?.error || `Erreur du serveur (${res.status}).`;
       }
-    } catch (_) {}
+    } catch (error) {
+      serverErrorMessage = error instanceof Error ? error.message : "Erreur de connexion au serveur.";
+    }
 
-    // Fallback to localStorage if API is unreachable
+    // Le serveur est la seule source fiable pour une liste partagée entre comptes.
+    setMyRequests([]);
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed: SignatureAuthRequest[] = JSON.parse(saved);
-        const norm = (str?: string) =>
-          (str || "").toLowerCase().trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        const myEmpNum = norm(profile?.employeeNumber);
-        const myFullName = norm(`${profile?.firstName || ""} ${profile?.lastName || ""}`);
-        const currentName = norm(userName);
-
-        const myItems = (myEmpNum || myFullName || currentName)
-          ? parsed.filter((r: SignatureAuthRequest) => {
-              const rNum = norm(r.employeeNumber);
-              const rName = norm(r.applicantName);
-              if (myEmpNum && rNum && myEmpNum === rNum) return true;
-              if (myFullName && (rName.includes(myFullName) || myFullName.includes(rName))) return true;
-              if (currentName && (rName.includes(currentName) || currentName.includes(rName))) return true;
-              return false;
-            })
-          : parsed;
-
-        const clean = deduplicateRequests(myItems);
-        setMyRequests(clean);
-      }
+      localStorage.removeItem(STORAGE_KEY);
     } catch (_) {}
+    showSystemToast(serverErrorMessage || "Impossible de récupérer les demandes depuis le serveur.", "error");
+    setRefreshingRequests(false);
   }, [profile?.employeeNumber, profile?.firstName, profile?.lastName, userName]);
 
   useEffect(() => {
@@ -383,18 +375,15 @@ export function EmployeeSignatureAuthView({
         loadRequests();
       }
     };
-    window.addEventListener("focus", loadRequests);
+    const handleWindowFocus = () => loadRequests();
+    window.addEventListener("focus", handleWindowFocus);
     document.addEventListener("visibilitychange", handleVisibility);
-
-    // 5. Periodic background polling (every 4 seconds) to guarantee fresh status without manual reload
-    const interval = setInterval(loadRequests, 4000);
 
     return () => {
       window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("rkonekte_signature_updated", handleCustomUpdate);
-      window.removeEventListener("focus", loadRequests);
+      window.removeEventListener("focus", handleWindowFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
-      clearInterval(interval);
       if (channel) {
         try {
           channel.close();
@@ -458,8 +447,11 @@ export function EmployeeSignatureAuthView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submissionLockRef.current) return;
+    submissionLockRef.current = true;
 
     setSubmitting(true);
+    let successMessage: string | null = null;
 
     try {
       let finalPdfUrl = "";
@@ -510,46 +502,18 @@ export function EmployeeSignatureAuthView({
         description: finalDescription,
       };
 
-      showSystemToast("Envoi du document Ã  la Direction...", "info");
+      showSystemToast("Envoi du document Ã  la direction...", "info");
       const res = await fetch("/api/admin/signature-auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
-      let newReq: SignatureAuthRequest | null = null;
-      if (res.ok) {
-        const data = await res.json();
-        newReq = data.request;
+      const responseData = await res.json().catch(() => null);
+      if (!res.ok || !responseData?.request) {
+        throw new Error(responseData?.error || `Le serveur n'a pas enregistré la demande (${res.status}).`);
       }
-
-      if (!newReq) {
-        // Fallback local creation if server offline
-        const existingStr = localStorage.getItem(STORAGE_KEY);
-        const allRequests: SignatureAuthRequest[] = existingStr ? JSON.parse(existingStr) : [];
-        const existingNumbers = allRequests
-          .map((r) => {
-            const match = r.id?.match(/^SIG-2026-(\d+)$/);
-            return match ? parseInt(match[1], 10) : 0;
-          })
-          .filter((n) => !isNaN(n) && n > 0);
-        const maxNumber = existingNumbers.length > 0 ? Math.max(...existingNumbers) : 0;
-        const nextIndex = Math.max(allRequests.length + 1, maxNumber + 1);
-        newReq = {
-          id: `SIG-2026-${String(nextIndex).padStart(3, "0")}`,
-          ...payload,
-          submittedAt: new Date().toISOString().split("T")[0],
-          status: "PENDING",
-        };
-        const updated = deduplicateRequests([newReq, ...allRequests]);
-        try {
-          const lightUpdated = updated.map((r: any) => ({
-            ...r,
-            pdfUrl: (r.pdfUrl && r.pdfUrl.length > 500000) ? undefined : r.pdfUrl,
-          }));
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(lightUpdated));
-        } catch (_) {}
-      }
+      const newReq: SignatureAuthRequest = responseData.request;
 
       // Diffuser la synchronisation immédiate inter-onglets
       try {
@@ -568,7 +532,6 @@ export function EmployeeSignatureAuthView({
         }
       } catch (_) {}
 
-      showSystemToast(`Demande de signature (Réf: ${newReq.id}) transmise avec succès à la Direction !`);
       setUploadedPdf(null);
       setDescription("");
       if (onSubmitted) {
@@ -579,10 +542,20 @@ export function EmployeeSignatureAuthView({
         await loadRequests();
         setActiveTab("history");
       }
+      successMessage = `Demande de signature (Réf: ${newReq.id}) transmise avec succès à la Direction !`;
     } catch (err) {
-      showSystemToast("Erreur lors de l'enregistrement de la demande.", "error");
+      showSystemToast(err instanceof Error ? err.message : "Erreur lors de l'enregistrement de la demande.", "error");
     } finally {
+      submissionLockRef.current = false;
       setSubmitting(false);
+    }
+
+    // Attendre que la fin du chargement et le changement de vue soient visibles avant le toast.
+    if (successMessage) {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+      showSystemToast(successMessage);
     }
   };
 
@@ -973,11 +946,12 @@ export function EmployeeSignatureAuthView({
               Mes documents soumis pour signature
             </h2>
             <button
-              onClick={loadRequests}
-              className="text-xs text-[#64748B] hover:text-[#062653] flex items-center gap-1 font-semibold cursor-pointer"
+              onClick={() => loadRequests(true)}
+              disabled={refreshingRequests}
+              className="text-xs text-[#64748B] hover:text-[#062653] disabled:opacity-60 flex items-center gap-1 font-semibold cursor-pointer disabled:cursor-wait"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Actualiser</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingRequests ? "animate-spin" : ""}`} />
+              <span>{refreshingRequests ? "Actualisation..." : "Actualiser"}</span>
             </button>
           </div>
 
@@ -1068,10 +1042,29 @@ export function EmployeeSignatureAuthView({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
+                          let pdfUrl = req.pdfUrl;
+                          if (!pdfUrl) {
+                            try {
+                              const response = await fetch(`/api/admin/signature-auth/${encodeURIComponent(req.id)}`, {
+                                cache: "no-store",
+                              });
+                              const result = await response.json();
+                              if (!response.ok || !result.pdfUrl) {
+                                throw new Error(result.error || "Le document PDF est indisponible.");
+                              }
+                              pdfUrl = result.pdfUrl;
+                            } catch (error) {
+                              showSystemToast(
+                                error instanceof Error ? error.message : "Impossible de charger le document PDF.",
+                                "error"
+                              );
+                              return;
+                            }
+                          }
                           setIsModalMaximized(true);
                           setPreviewPdf({
-                            url: req.pdfUrl || SAMPLE_PDF_DATA_URL,
+                            url: pdfUrl || SAMPLE_PDF_DATA_URL,
                             name: formatPdfDisplayTitle(req.pdfFileName, req.description),
                             description: req.description,
                             status: req.status,
@@ -1089,9 +1082,10 @@ export function EmployeeSignatureAuthView({
 
                       <button
                         type="button"
-                        onClick={() => handleHideFromView(req.id, req.pdfFileName)}
-                        className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 active:bg-red-700 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
-                        title="Supprimer de mon affichage"
+                        onClick={() => handleDeleteRequest(req.id)}
+                        disabled={deletingRequestId === req.id}
+                        className="w-8 h-8 rounded-lg bg-red-500 hover:bg-red-600 active:bg-red-700 disabled:opacity-60 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer disabled:cursor-wait shrink-0"
+                        title="Supprimer la demande"
                       >
                         <Trash2 className="w-4 h-4 text-white shrink-0" />
                       </button>

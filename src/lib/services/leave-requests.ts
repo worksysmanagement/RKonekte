@@ -11,6 +11,7 @@ import { generateSecureToken, hashToken, generateRequestNumber } from "@/lib/sec
 import { SubmitLeaveRequestInput } from "@/lib/validation/schemas";
 import { notifySecretaryNewRequest, notifyEmployeeDecision } from "@/lib/notifications/service";
 import { supabaseDb } from "@/lib/supabase/db";
+import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import { isSubscriptionAccessBlocked } from "@/lib/utils/subscription";
 
 export interface CreateLeaveRequestResult {
@@ -617,9 +618,7 @@ export async function deleteLeaveRequest(
           });
         } catch (_) {}
 
-        try {
-          await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
-        } catch (_) {}
+        await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
 
         return {
           success: true,
@@ -674,9 +673,7 @@ export async function deleteLeaveRequest(
             await notifyEmployeeDecision(id, updated.employeeAccessTokenHash, db);
           } catch (_) {}
 
-          try {
-            await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
-          } catch (_) {}
+          await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
 
           return { success: true, leaveRequest: updated, actionTaken: "REJECTED" };
         }
@@ -704,9 +701,7 @@ export async function deleteLeaveRequest(
         )
         .returning();
 
-      try {
-        await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
-      } catch (_) {}
+      await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
 
       return {
         success: true,
@@ -716,11 +711,43 @@ export async function deleteLeaveRequest(
     }
   } catch (err) {
     console.error("deleteLeaveRequest error:", err);
+    throw err;
   }
 
-  try {
-    await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
-  } catch (_) {}
+  await supabaseDb.leaveRequests.delete(id, organizationId, userId || "Administration");
 
   return { success: true };
+}
+
+export async function archiveLeaveRequestByEmployee(
+  id: string,
+  organizationId: string
+): Promise<boolean> {
+  const supabase = getSupabaseAdminClient();
+  const { data: request, error: readError } = await supabase
+    .from("leave_requests")
+    .select("id, decision_comment")
+    .eq("id", id)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+
+  if (readError) throw new Error(`Impossible de vérifier la demande: ${readError.message}`);
+  if (!request) return false;
+
+  const existingComment = request.decision_comment || "";
+  const decisionComment = existingComment.includes("[ADMIN_ARCHIVED]")
+    ? existingComment
+    : existingComment
+    ? `${existingComment} [ADMIN_ARCHIVED]`
+    : "[ADMIN_ARCHIVED]";
+  const { data: updated, error: updateError } = await supabase
+    .from("leave_requests")
+    .update({ decision_comment: decisionComment, updated_at: Date.now() })
+    .eq("id", id)
+    .eq("organization_id", organizationId)
+    .select("id")
+    .maybeSingle();
+
+  if (updateError) throw new Error(`Impossible de retirer la demande de l'espace Direction: ${updateError.message}`);
+  return Boolean(updated);
 }

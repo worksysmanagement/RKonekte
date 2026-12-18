@@ -9,6 +9,7 @@
     "lint": "next lint",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
+    "db:migrate-signature-auth": "tsx --env-file=.env scripts/migrate-signature-authorizations.ts",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
     "test": "vitest run"
   },

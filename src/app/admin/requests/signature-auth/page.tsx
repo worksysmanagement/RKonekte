@@ -26,7 +26,7 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { EmployeeSignatureAuthView, SAMPLE_PDF_DATA_URL } from "@/components/requests/EmployeeSignatureAuthView";
+import { EmployeeSignatureAuthView } from "@/components/requests/EmployeeSignatureAuthView";
 import { WordDocumentEditor, WordDocumentEditorRef } from "@/components/requests/WordDocumentEditor";
 import { showSystemToast } from "@/components/ui/SystemToast";
 import { processTransparentImage } from "@/lib/utils/signature";
@@ -64,54 +64,6 @@ interface SignatureAuthRequest {
 }
 
 const STORAGE_KEY = "rkonekte_signature_auth_requests";
-
-const SAMPLE_ADMIN_SIGNATURE =
-  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 90' fill='none'><path d='M20,65 C45,15 75,80 110,35 C135,5 155,75 190,40 C210,20 230,70 245,30' stroke='%23062653' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/><path d='M70,55 C120,50 170,52 230,50' stroke='%23062653' stroke-width='2.5' stroke-linecap='round'/></svg>";
-
-const DEFAULT_SIGNATURE_REQUESTS: SignatureAuthRequest[] = [
-  {
-    id: "SIG-2026-001",
-    applicantName: "Fatou Traore",
-    applicantRole: "Comptable",
-    employeeNumber: "EB-SIEGE-102",
-    branch: "Siège Principal",
-    pdfFileName: "Ordre_Virement_VIR-SOGE-2026-089.pdf",
-    pdfFileSize: "142 Ko",
-    pdfUrl: SAMPLE_PDF_DATA_URL,
-    description: "Virement bancaire fournisseur pour achat de matériel bureautique et fournitures de bureau du trimestre.",
-    submittedAt: "2026-03-26",
-    status: "PENDING",
-  },
-  {
-    id: "SIG-2026-002",
-    applicantName: "Marc Bamba",
-    applicantRole: "Responsable Achats",
-    employeeNumber: "EB-SIEGE-205",
-    branch: "Siège Principal",
-    pdfFileName: "Contrat_Maintenance_CTR-SERV-2026-014.pdf",
-    pdfFileSize: "285 Ko",
-    pdfUrl: SAMPLE_PDF_DATA_URL,
-    description: "Contrat annuel de maintenance des serveurs et réseaux informatiques de l'entreprise.",
-    submittedAt: "2026-03-24",
-    status: "APPROVED",
-    authorizedBy: "Direction Générale",
-    authorizedAt: "2026-03-25",
-    signatureUrl: SAMPLE_ADMIN_SIGNATURE,
-  },
-  {
-    id: "SIG-2026-003",
-    applicantName: "Rodjensky Emmanuel Piton",
-    applicantRole: "Développeur",
-    employeeNumber: "EB-SIEGE-884",
-    branch: "Siège Principal",
-    pdfFileName: "Rapport Lecture.pdf",
-    pdfFileSize: "505 Ko",
-    pdfUrl: SAMPLE_PDF_DATA_URL,
-    description: "C est ok",
-    submittedAt: "2026-10-24",
-    status: "PENDING",
-  },
-];
 
 function deduplicateRequests(items: SignatureAuthRequest[]): SignatureAuthRequest[] {
   const byId = new Map<string, SignatureAuthRequest>();
@@ -205,12 +157,12 @@ export default function SignatureAuthRequestsPage() {
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectedRequest?.pdfUrl && !selectedRequest) {
+    if (!selectedRequest?.pdfUrl) {
       setPreviewBlobUrl(null);
       return;
     }
 
-    const rawPdf = selectedRequest.pdfUrl || SAMPLE_PDF_DATA_URL;
+    const rawPdf = selectedRequest.pdfUrl;
     let url: string | null = null;
 
     try {
@@ -255,6 +207,7 @@ export default function SignatureAuthRequestsPage() {
 
   const fetchRequests = async () => {
     setLoadingRequests(true);
+    let serverErrorMessage = "Impossible de récupérer les demandes depuis le serveur.";
     try {
       const res = await fetch(`/api/admin/signature-auth?all=true&_t=${Date.now()}`, {
         cache: "no-store",
@@ -266,7 +219,7 @@ export default function SignatureAuthRequestsPage() {
           const normalized = data.requests.map((item: any) => ({
             ...item,
             pdfFileName: item.pdfFileName || item.documentReference || `${item.id}.pdf`,
-            pdfUrl: item.pdfUrl || SAMPLE_PDF_DATA_URL,
+            pdfUrl: item.pdfUrl || "",
           }));
           const clean = deduplicateRequests(normalized);
           setRequests(clean);
@@ -280,23 +233,21 @@ export default function SignatureAuthRequestsPage() {
           setLoadingRequests(false);
           return;
         }
+        serverErrorMessage = "Le serveur a renvoyé une liste de demandes invalide.";
+      } else {
+        const errorData = await res.json().catch(() => null);
+        serverErrorMessage = errorData?.error || `Erreur du serveur (${res.status}).`;
       }
-    } catch (_) {}
+    } catch (error) {
+      serverErrorMessage = error instanceof Error ? error.message : serverErrorMessage;
+    }
 
-    // Fallback to localStorage only if server API is not reachable
+    // Ne pas présenter un cache navigateur périmé comme s'il venait de la base partagée.
+    setRequests([]);
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed: SignatureAuthRequest[] = JSON.parse(saved);
-        const normalized = parsed.map((item) => ({
-          ...item,
-          pdfFileName: item.pdfFileName || item.documentReference || `${item.id}.pdf`,
-          pdfUrl: item.pdfUrl || SAMPLE_PDF_DATA_URL,
-        }));
-        const clean = deduplicateRequests(normalized);
-        setRequests(clean);
-      }
+      localStorage.removeItem(STORAGE_KEY);
     } catch (_) {}
+    showSystemToast(serverErrorMessage, "error");
     setLoadingRequests(false);
   };
 
@@ -408,12 +359,16 @@ export default function SignatureAuthRequestsPage() {
       showSystemToast("Veuillez d'abord téléverser votre signature officielle avant d'approuver.", "error");
       return;
     }
+    if (!selectedRequest?.pdfUrl || selectedRequest.id !== id) {
+      showSystemToast("Le PDF réel de cette demande n'est pas chargé. L'approbation est annulée.", "error");
+      return;
+    }
     const today = new Date().toISOString().split("T")[0];
     const signer = currentUserName || "Direction Générale";
     const role = currentUserRole || "Direction Générale";
 
     // Incruster physiquement et définitivement la signature sur la feuille du document PDF
-    let finalPdfUrl = selectedRequest?.pdfUrl || SAMPLE_PDF_DATA_URL;
+    let finalPdfUrl = selectedRequest.pdfUrl;
     try {
       finalPdfUrl = await stampSignatureOnPdf({
         pdfDataUrlOrBytes: finalPdfUrl,
@@ -425,11 +380,12 @@ export default function SignatureAuthRequestsPage() {
         yPercent: signaturePosition.y,
       });
     } catch (stampErr) {
-      console.warn("Erreur lors de l'incrustation directe de la signature sur le PDF:", stampErr);
+      showSystemToast("La signature n'a pas pu être apposée sur le PDF. L'approbation est annulée.", "error");
+      return;
     }
 
     try {
-      await fetch(`/api/admin/signature-auth/${id}`, {
+      const response = await fetch(`/api/admin/signature-auth/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -441,7 +397,17 @@ export default function SignatureAuthRequestsPage() {
           pdfUrl: finalPdfUrl,
         }),
       });
-    } catch (_) {}
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        showSystemToast(errorData?.error || "L'approbation n'a pas été enregistrée par le serveur.", "error");
+        await fetchRequests();
+        return;
+      }
+    } catch (_) {
+      showSystemToast("Impossible de joindre le serveur. L'approbation n'a pas été enregistrée.", "error");
+      await fetchRequests();
+      return;
+    }
 
     const updated = requests.map((r) =>
       r.id === id
@@ -486,7 +452,7 @@ export default function SignatureAuthRequestsPage() {
     const signer = currentUserName || "Direction Générale";
 
     try {
-      await fetch(`/api/admin/signature-auth/${id}`, {
+      const response = await fetch(`/api/admin/signature-auth/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -494,7 +460,17 @@ export default function SignatureAuthRequestsPage() {
           authorizedBy: signer,
         }),
       });
-    } catch (_) {}
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        showSystemToast(errorData?.error || "Le refus n'a pas été enregistré par le serveur.", "error");
+        await fetchRequests();
+        return;
+      }
+    } catch (_) {
+      showSystemToast("Impossible de joindre le serveur. Le refus n'a pas été enregistré.", "error");
+      await fetchRequests();
+      return;
+    }
 
     const updated = requests.map((r) =>
       r.id === id ? { ...r, status: "REJECTED" as const, authorizedBy: signer } : r
@@ -522,10 +498,12 @@ export default function SignatureAuthRequestsPage() {
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        console.warn("Avertissement suppression serveur:", errData);
+        showSystemToast(errData?.error || "La suppression n'a pas été enregistrée sur le serveur.", "error");
+        return;
       }
     } catch (err) {
-      console.warn("Avertissement réseau suppression:", err);
+      showSystemToast("Impossible de joindre le serveur. La demande n'a pas été supprimée.", "error");
+      return;
     }
 
     const updated = requests.filter((r) => r.id !== id);
@@ -805,8 +783,27 @@ export default function SignatureAuthRequestsPage() {
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedRequest(req);
+                          onClick={async () => {
+                            let requestToOpen = req;
+                            if (!req.pdfUrl) {
+                              try {
+                                const response = await fetch(`/api/admin/signature-auth/${encodeURIComponent(req.id)}`, {
+                                  cache: "no-store",
+                                });
+                                const result = await response.json();
+                                if (!response.ok || !result.pdfUrl) {
+                                  throw new Error(result.error || "Le document PDF est indisponible.");
+                                }
+                                requestToOpen = { ...req, pdfUrl: result.pdfUrl };
+                              } catch (error) {
+                                showSystemToast(
+                                  error instanceof Error ? error.message : "Impossible de charger le document PDF.",
+                                  "error"
+                                );
+                                return;
+                              }
+                            }
+                            setSelectedRequest(requestToOpen);
                             setIsModalMaximized(true);
                           }}
                           className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95 ${
@@ -938,7 +935,7 @@ export default function SignatureAuthRequestsPage() {
                       type="button"
                       onClick={() =>
                         openPdfFullscreen(
-                          selectedRequest.pdfUrl || SAMPLE_PDF_DATA_URL,
+                          selectedRequest.pdfUrl!,
                           formatPdfDisplayTitle(selectedRequest.pdfFileName, selectedRequest.description)
                         )
                       }
@@ -952,7 +949,7 @@ export default function SignatureAuthRequestsPage() {
                       type="button"
                       onClick={() =>
                         printPdfDocument(
-                          selectedRequest.pdfUrl || SAMPLE_PDF_DATA_URL,
+                          selectedRequest.pdfUrl!,
                           formatPdfDisplayTitle(selectedRequest.pdfFileName, selectedRequest.description)
                         )
                       }
@@ -966,7 +963,7 @@ export default function SignatureAuthRequestsPage() {
                       type="button"
                       onClick={() =>
                         downloadPdfDocument(
-                          selectedRequest.pdfUrl || SAMPLE_PDF_DATA_URL,
+                          selectedRequest.pdfUrl!,
                           sanitizePdfFileName(
                             formatPdfDisplayTitle(selectedRequest.pdfFileName, selectedRequest.description),
                             "pdf"

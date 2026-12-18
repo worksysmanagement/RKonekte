@@ -1822,13 +1822,14 @@ export const supabaseDb = {
       const supabase = getSupabaseAdminClient();
       const now = Date.now();
 
-      const { data: current } = await supabase
+      const { data: current, error: readError } = await supabase
         .from("leave_requests")
         .select("*")
         .eq("id", id)
         .eq("organization_id", organizationId)
         .maybeSingle();
 
+      if (readError) throw new Error(`Supabase error: ${readError.message}`);
       if (!current) return;
 
       // 1. SI LA DEMANDE ÉTAIT APPROUVÉE : ON LA CONSERVE APPROUVÉE POUR L'EMPLOYÉ
@@ -1840,7 +1841,7 @@ export const supabaseDb = {
           ? `${existingComment} [ADMIN_ARCHIVED]`
           : "[ADMIN_ARCHIVED]";
 
-        await supabase
+        const { error: archiveError } = await supabase
           .from("leave_requests")
           .update({
             decision_comment: updatedComment,
@@ -1848,6 +1849,7 @@ export const supabaseDb = {
           })
           .eq("id", id)
           .eq("organization_id", organizationId);
+        if (archiveError) throw new Error(`Supabase error: ${archiveError.message}`);
 
         try {
           await supabase.from("audit_logs").insert({
@@ -1907,7 +1909,7 @@ export const supabaseDb = {
         ? `${existingComment} [ADMIN_ARCHIVED]`
         : "[ADMIN_ARCHIVED]";
 
-      await supabase
+      const { error: archiveError } = await supabase
         .from("leave_requests")
         .update({
           decision_comment: updatedComment,
@@ -1915,6 +1917,7 @@ export const supabaseDb = {
         })
         .eq("id", id)
         .eq("organization_id", organizationId);
+      if (archiveError) throw new Error(`Supabase error: ${archiveError.message}`);
     },
   },
 

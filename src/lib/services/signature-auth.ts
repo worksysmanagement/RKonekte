@@ -1,5 +1,7 @@
 import fs from "fs";
 import path from "path";
+import { Buffer } from "node:buffer";
+import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
 export interface SignatureAuthRequest {
   id: string;
@@ -80,6 +82,108 @@ const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "signature-authorizations.json");
 
 let memoryCache: SignatureAuthRequest[] | null = null;
+const SIGNATURE_PDF_BUCKET = "signature-authorization-pdfs";
+
+function isSupabaseConfigured() {
+  return Boolean(
+    (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_SECRET_KEY ||
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)
+  );
+}
+
+function mapSupabaseRequest(row: any): SignatureAuthRequest {
+  const request = typeof row.request_data === "string"
+    ? JSON.parse(row.request_data)
+    : row.request_data;
+  return { ...request, organizationId: row.organization_id || request.organizationId };
+}
+
+async function uploadSignaturePdf(supabase: any, pdfUrl: string, storagePath: string) {
+  if (!pdfUrl.startsWith("data:")) return null;
+  const separatorIndex = pdfUrl.indexOf(",");
+  if (separatorIndex < 0) throw new Error("Le PDF transmis est invalide.");
+  const bytes = Buffer.from(pdfUrl.slice(separatorIndex + 1), "base64");
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "";
+  const accessToken =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    "";
+  const { error: removeError } = await supabase.storage
+    .from(SIGNATURE_PDF_BUCKET)
+    .remove([storagePath]);
+  if (removeError) throw new Error(`Impossible de remplacer le PDF: ${removeError.message}`);
+  if (bytes.length <= 5 * 1024 * 1024) {
+    const { error } = await supabase.storage
+      .from(SIGNATURE_PDF_BUCKET)
+      .upload(storagePath, bytes, { contentType: "application/pdf", upsert: true });
+    if (error) throw new Error(`Impossible de stocker le PDF: ${error.message}`);
+    return storagePath;
+  }
+  const toBase64 = (value: string) => Buffer.from(value).toString("base64");
+  const start = await fetch(`${supabaseUrl}/storage/v1/upload/resumable`, {
+    method: "POST",
+    headers: {
+      apikey: accessToken,
+      Authorization: `Bearer ${accessToken}`,
+      "Tus-Resumable": "1.0.0",
+      "Upload-Length": String(bytes.length),
+      "Upload-Metadata": [
+        `bucketName ${toBase64(SIGNATURE_PDF_BUCKET)}`,
+        `objectName ${toBase64(storagePath)}`,
+        `contentType ${toBase64("application/pdf")}`,
+        `cacheControl ${toBase64("3600")}`,
+      ].join(","),
+      "x-upsert": "true",
+    },
+  });
+  if (!start.ok) throw new Error(`Impossible de préparer le stockage du PDF (${start.status}).`);
+  const location = start.headers.get("location");
+  if (!location) throw new Error("Le stockage du PDF n'a pas retourné d'URL de transfert.");
+  const uploadUrl = new URL(location, supabaseUrl).toString();
+  let offset = 0;
+  const chunkSize = 5 * 1024 * 1024;
+  while (offset < bytes.length) {
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+    const part = await fetch(uploadUrl, {
+      method: "PATCH",
+      headers: {
+        apikey: accessToken,
+        Authorization: `Bearer ${accessToken}`,
+        "Tus-Resumable": "1.0.0",
+        "Upload-Offset": String(offset),
+        "Content-Type": "application/offset+octet-stream",
+      },
+      body: chunk,
+    });
+    if (!part.ok) {
+      const detail = await part.text().catch(() => "");
+      throw new Error(`Transfert du PDF interrompu (${part.status}): ${detail}`);
+    }
+    offset = Number(part.headers.get("upload-offset") || offset + chunk.length);
+  }
+  return storagePath;
+}
+
+async function getSignedPdfUrl(supabase: any, storagePath: string) {
+  const { data, error } = await supabase.storage
+    .from(SIGNATURE_PDF_BUCKET)
+    .createSignedUrl(storagePath, 60 * 60);
+  if (error || !data?.signedUrl) {
+    throw new Error(`Impossible de générer le lien du PDF: ${error?.message || "Lien indisponible"}`);
+  }
+  return data.signedUrl as string;
+}
+
+function getSupabaseStore() {
+  return getSupabaseAdminClient();
+}
 
 function safeWriteFileSync(filePath: string, data: string) {
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -148,6 +252,34 @@ export async function listSignatureAuthRequests(
     applicantName?: string;
   }
 ): Promise<SignatureAuthRequest[]> {
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseStore();
+    let query = supabase
+      .from("signature_authorization_requests")
+      .select("request_data, organization_id, status, created_at, pdf_storage_path");
+    if (organizationId) query = query.eq("organization_id", organizationId);
+    const { data, error } = await query.limit(500);
+    if (error) throw new Error(`Impossible de récupérer les demandes de signature: ${error.message}`);
+
+    let filtered = (data || []).map(mapSupabaseRequest);
+    if (filter?.status && filter.status !== "ALL") {
+      filtered = filtered.filter((request) => request.status === filter.status);
+    }
+    if (filter?.employeeNumber || filter?.applicantName) {
+      const filterNum = (filter.employeeNumber || "").toLowerCase().trim();
+      const filterName = (filter.applicantName || "").toLowerCase().trim();
+      filtered = filtered.filter((request) => {
+        const requestNum = (request.employeeNumber || "").toLowerCase().trim();
+        const requestName = (request.applicantName || "").toLowerCase().trim();
+        return Boolean(
+          (filterNum && requestNum && requestNum === filterNum) ||
+          (filterName && requestName && (requestName.includes(filterName) || filterName.includes(requestName)))
+        );
+      });
+    }
+    return filtered.sort((a, b) => (b.submittedAt || "").localeCompare(a.submittedAt || ""));
+  }
+
   const all = ensureFileInitialized();
 
   let filtered = all;
@@ -177,11 +309,74 @@ export async function listSignatureAuthRequests(
   return filtered;
 }
 
+export async function getSignatureAuthPdfUrl(
+  id: string,
+  organizationId?: string
+): Promise<string | null> {
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseStore();
+    const { data, error } = await supabase
+      .from("signature_authorization_requests")
+      .select("request_data, organization_id, pdf_storage_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw new Error(`Impossible de récupérer le document: ${error.message}`);
+    if (!data || (organizationId && data.organization_id !== organizationId)) return null;
+    if (data.pdf_storage_path) return getSignedPdfUrl(supabase, data.pdf_storage_path);
+    const request = mapSupabaseRequest(data);
+    return request.pdfUrl || null;
+  }
+
+  const request = ensureFileInitialized().find(
+    (item) => item.id === id && (!organizationId || !item.organizationId || item.organizationId === organizationId)
+  );
+  return request?.pdfUrl || null;
+}
+
 export async function createSignatureAuthRequest(
   data: Omit<SignatureAuthRequest, "id" | "submittedAt" | "status"> & {
     organizationId?: string;
   }
 ): Promise<SignatureAuthRequest> {
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseStore();
+    const existing = await listSignatureAuthRequests();
+    const maxNumber = existing.reduce((max, request) => {
+      const match = request.id?.match(/^SIG-2026-(\d+)$/);
+      return match ? Math.max(max, Number(match[1])) : max;
+    }, 0);
+    const id = `SIG-2026-${String(Math.max(existing.length + 1, maxNumber + 1)).padStart(3, "0")}`;
+    const submittedAt = new Date().toISOString().split("T")[0];
+    const request: SignatureAuthRequest = {
+      ...data,
+      id,
+      submittedAt,
+      status: "PENDING",
+      pdfUrl: data.pdfUrl || SAMPLE_PDF_DATA_URL,
+      pdfFileName: data.pdfFileName || "Document.pdf",
+      description: data.description.trim(),
+    };
+    let pdfStoragePath: string | null = null;
+    if (request.pdfUrl?.startsWith("data:")) {
+      pdfStoragePath = await uploadSignaturePdf(
+        supabase,
+        request.pdfUrl,
+        `${request.organizationId || "unassigned"}/${request.id}.pdf`
+      );
+      request.pdfUrl = "";
+    }
+    const { error } = await supabase.from("signature_authorization_requests").insert({
+      id,
+      organization_id: request.organizationId || null,
+      status: request.status,
+      created_at: submittedAt,
+      request_data: request,
+      pdf_storage_path: pdfStoragePath,
+    });
+    if (error) throw new Error(`Impossible d'enregistrer la demande de signature: ${error.message}`);
+    return request;
+  }
+
   const current = ensureFileInitialized();
 
   const existingNumbers = current
@@ -216,6 +411,41 @@ export async function updateSignatureAuthRequest(
   updates: Partial<SignatureAuthRequest>,
   organizationId?: string
 ): Promise<SignatureAuthRequest | null> {
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseStore();
+    const { data, error } = await supabase
+      .from("signature_authorization_requests")
+      .select("request_data, organization_id, pdf_storage_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) throw new Error(`Impossible de lire la demande de signature: ${error.message}`);
+    if (!data) return null;
+    const current = mapSupabaseRequest(data);
+    if (organizationId && current.organizationId && current.organizationId !== organizationId) return null;
+    const updated = { ...current, ...updates };
+    let pdfStoragePath = data.pdf_storage_path as string | null;
+    if (updates.pdfUrl?.startsWith("data:")) {
+      pdfStoragePath = await uploadSignaturePdf(
+        supabase,
+        updates.pdfUrl,
+        `${current.organizationId || organizationId || "unassigned"}/${id}.pdf`
+      );
+      updated.pdfUrl = "";
+    } else if (pdfStoragePath) {
+      updated.pdfUrl = "";
+    }
+    const { error: updateError } = await supabase
+      .from("signature_authorization_requests")
+      .update({ status: updated.status, request_data: updated, pdf_storage_path: pdfStoragePath })
+      .eq("id", id)
+      .eq("organization_id", current.organizationId || organizationId);
+    if (updateError) throw new Error(`Impossible d'enregistrer le statut de la demande: ${updateError.message}`);
+    if (pdfStoragePath) {
+      updated.pdfUrl = await getSignedPdfUrl(supabase, pdfStoragePath);
+    }
+    return updated;
+  }
+
   const current = ensureFileInitialized();
   const index = current.findIndex((r) => r.id === id);
   if (index === -1) {
@@ -247,6 +477,18 @@ export async function deleteSignatureAuthRequest(
   id: string,
   organizationId?: string
 ): Promise<boolean> {
+  if (isSupabaseConfigured()) {
+    const supabase = await getSupabaseStore();
+    let query = supabase
+      .from("signature_authorization_requests")
+      .delete()
+      .eq("id", id);
+    if (organizationId) query = query.eq("organization_id", organizationId);
+    const { data, error } = await query.select("id");
+    if (error) throw new Error(`Impossible de supprimer la demande de signature: ${error.message}`);
+    return Boolean(data?.length);
+  }
+
   const current = ensureFileInitialized();
   const target = current.find((r) => r.id === id);
   if (!target) {

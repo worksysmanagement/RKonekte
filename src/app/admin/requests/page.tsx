@@ -231,6 +231,29 @@ export default function AdminRequestsPage() {
     fetchRequests(1, statusFilter, searchTerm);
   }, [statusFilter]);
 
+  useEffect(() => {
+    const removeDeletedRequest = (id: string) => {
+      if (!id || !requests.some((request) => request.id === id)) return;
+      setRequests((current) => current.filter((request) => request.id !== id));
+      setTotal((current) => Math.max(0, current - 1));
+    };
+    const handleRequestDeleted = (event: Event) => {
+      removeDeletedRequest((event as CustomEvent<{ id?: string }>).detail?.id || "");
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "rkonekte_leave_request_last_sync" && event.newValue) {
+        removeDeletedRequest(event.newValue.split(":")[0]);
+      }
+    };
+
+    window.addEventListener("rkonekte_leave_request_deleted", handleRequestDeleted);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("rkonekte_leave_request_deleted", handleRequestDeleted);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [requests]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     fetchRequests(1, statusFilter, searchTerm);
@@ -268,6 +291,10 @@ export default function AdminRequestsPage() {
           : `La demande N° ${requestNumber} a été supprimée (enregistrée comme refusée pour le collaborateur).`
       );
       if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("rkonekte_leave_request_last_sync", `${id}:${Date.now()}`);
+        } catch (_) {}
+        window.dispatchEvent(new CustomEvent("rkonekte_leave_request_deleted", { detail: { id } }));
         window.dispatchEvent(new Event("rkonekte_notification_update"));
       }
     } catch (err) {

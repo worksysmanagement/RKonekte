@@ -381,5 +381,36 @@ CREATE INDEX IF NOT EXISTS admin_doc_recp_user_idx ON public.administrative_docu
 CREATE INDEX IF NOT EXISTS admin_doc_recp_doc_idx ON public.administrative_document_recipients(document_id);
 ALTER TABLE IF EXISTS public.administrative_document_recipients ENABLE ROW LEVEL SECURITY;
 
+-- 15. Table: Signature Authorization Requests
+CREATE TABLE IF NOT EXISTS public.signature_authorization_requests (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT REFERENCES public.organizations(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  created_at TEXT NOT NULL,
+  request_data JSONB NOT NULL,
+  pdf_storage_path TEXT
+);
+
+ALTER TABLE public.signature_authorization_requests
+  ADD COLUMN IF NOT EXISTS pdf_storage_path TEXT;
+
+CREATE INDEX IF NOT EXISTS signature_auth_org_created_idx
+  ON public.signature_authorization_requests(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS signature_auth_org_status_idx
+  ON public.signature_authorization_requests(organization_id, status);
+ALTER TABLE IF EXISTS public.signature_authorization_requests ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'signature-authorization-pdfs',
+  'signature-authorization-pdfs',
+  false,
+  26214400,
+  ARRAY['application/pdf']
+)
+ON CONFLICT (id) DO UPDATE
+SET file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
+
 
 
