@@ -166,7 +166,10 @@ describe("Email Deliverability & Password Setup Templates", () => {
     process.env.SMTP_PASS = "test-pass";
     process.env.EMAIL_FROM = '"RKonekte" <rkonekte509@gmail.com>';
 
-    const sendMailMock = vi.fn().mockResolvedValue({ messageId: "<smtp-id-1@gmail.com>" });
+    const sendMailMock = vi.fn().mockResolvedValue({
+      messageId: "<smtp-id-1@gmail.com>",
+      accepted: ["recipient@gmail.com"],
+    });
     const nodemailerModule = await import("nodemailer");
     vi.spyOn(nodemailerModule.default, "createTransport").mockReturnValue({
       sendMail: sendMailMock,

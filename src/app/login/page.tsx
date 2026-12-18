@@ -1500,10 +1500,13 @@ function AuthContent() {
                       Votre compte a été enregistré avec succès !
                     </h3>
                     <p className="text-sm text-[#475569] max-w-md mx-auto leading-relaxed">
-                      Un e-mail a été envoyé à <strong className="text-[#062653] font-bold">{registerData.companyEmail}</strong>.
+                      {submissionResult?.emailSent ? "L'e-mail d'activation a été pris en charge pour" : "L'envoi de l'e-mail n'a pas pu être confirmé pour"}{" "}
+                      <strong className="text-[#062653] font-bold">{registerData.companyEmail}</strong>.
                     </p>
                     <p className="text-xs text-[#64748B] max-w-md mx-auto leading-relaxed pt-1">
-                      Veuillez vérifier votre boîte de réception <strong className="font-bold text-[#062653]">(et vos courriers indésirables / spams)</strong> et cliquer sur le bouton présent dans le mail pour définir votre mot de passe et activer votre compte.
+                      {submissionResult?.emailSent
+                        ? "Vérifiez votre boîte de réception et vos courriers indésirables pour activer votre compte."
+                        : "Contactez le support pour demander un nouveau lien d’activation."}
                     </p>
                   </div>
 

@@ -150,7 +150,9 @@ export default function NewOrganizationPage() {
                 Entreprise enregistrée avec succès !
               </h3>
               <p className="text-sm text-emerald-800">
-                L'espace de <strong>{successData.companyName}</strong> a été créé. Un e-mail contenant le <strong>document de synthèse officiel</strong> et le lien pour confirmer l'acceptation et définir le mot de passe a été envoyé à <strong>{successData.companyEmail}</strong>.
+                L'espace de <strong>{successData.companyName}</strong> a été créé.{" "}
+                {successData.emailSent ? "Le lien d’activation a été envoyé à" : "L’envoi du lien d’activation a échoué pour"}{" "}
+                <strong>{successData.companyEmail}</strong>.
               </p>
             </div>
           </div>
@@ -162,7 +164,7 @@ export default function NewOrganizationPage() {
                   Lien d'activation sécurisé (copiable en cas de besoin) :
                 </span>
                 <span className="text-[11px] font-medium text-slate-500">
-                  {successData.emailSent ? "Email envoyé avec succès" : "Envoi email en attente"}
+                  {successData.emailSent ? "Email envoyé avec succès" : "E-mail non envoyé"}
                 </span>
               </div>
               <div className="flex items-center gap-2">

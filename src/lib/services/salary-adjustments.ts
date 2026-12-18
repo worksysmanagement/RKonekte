@@ -198,7 +198,6 @@ export async function createSalaryAdjustment(
 
     try {
       const emailRes = await sendEmail({
-        resendOnly: true,
         to: input.email.trim(),
         subject,
         html,
@@ -269,7 +268,6 @@ export async function resendSalaryNotification(
     branchName: item.branch,
   });
   const emailRes = await sendEmail({
-    resendOnly: true,
     to: item.email,
     subject,
     html,

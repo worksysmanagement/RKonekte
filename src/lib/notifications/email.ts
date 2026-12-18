@@ -4,6 +4,7 @@
 import nodemailer from "nodemailer";
 import path from "path";
 import fs from "fs";
+import { parseEnv } from "node:util";
 import type {
   PaymentAccountConfig,
   SubscriptionPlanOption,
@@ -165,6 +166,18 @@ export function formatSender(
   return { name, address: defaultAddress };
 }
 
+// Un terminal de développement peut avoir hérité d’anciens identifiants.
+// Utiliser le jeu de paramètres local sans modifier l’environnement du serveur.
+function mailEnvironment(): NodeJS.Dict<string> {
+  if (process.env.NODE_ENV !== "development") return process.env;
+  const local: NodeJS.Dict<string> = {};
+  for (const file of [".env", ".env.development", ".env.local", ".env.development.local"]) {
+    const filename = path.join(process.cwd(), file);
+    if (fs.existsSync(filename)) Object.assign(local, parseEnv(fs.readFileSync(filename, "utf8")));
+  }
+  return local.SMTP_USER || local.RESEND_API_KEY ? local : process.env;
+}
+
 export async function sendEmail({
   to,
   subject,
@@ -180,16 +193,17 @@ export async function sendEmail({
   const hasExplicitSmtpConfig = Boolean(smtpConfig?.host && smtpConfig?.user && smtpConfig?.pass);
   let matchedTenantSmtp = false;
 
-  const envHost = process.env.SMTP_HOST?.trim();
-  const envUser = process.env.SMTP_USER?.trim();
-  const envPass = cleanPass(process.env.SMTP_PASS);
+  const mailEnv = mailEnvironment();
+  const envHost = mailEnv.SMTP_HOST?.trim();
+  const envUser = mailEnv.SMTP_USER?.trim();
+  const envPass = cleanPass(mailEnv.SMTP_PASS);
   const hasEnvSmtp = Boolean(envHost && envUser && envPass);
 
   let host = smtpConfig?.host || envHost || "smtp.gmail.com";
-  let port = smtpConfig?.port || parseInt(process.env.SMTP_PORT || "465", 10);
+  let port = smtpConfig?.port || parseInt(mailEnv.SMTP_PORT || "465", 10);
   let user = smtpConfig?.user || envUser || "";
   let pass = cleanPass(smtpConfig?.pass || envPass);
-  let fromRaw = smtpConfig?.from || process.env.EMAIL_FROM;
+  let fromRaw = smtpConfig?.from || mailEnv.EMAIL_FROM;
 
   // Organization-specific routing if explicitly configured or recipient is on internal company domain:
   if (
@@ -248,9 +262,9 @@ export async function sendEmail({
     "Auto-Submitted": "auto-generated",
   };
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const resendApiKey = mailEnv.RESEND_API_KEY?.trim();
   const hasResend = Boolean(resendApiKey && resendApiKey !== "dummy-resend-key-for-dev");
-  const resendFromEnv = process.env.RESEND_FROM?.trim();
+  const resendFromEnv = mailEnv.RESEND_FROM?.trim();
   let resendSender = resendFromEnv ? formatSender(resendFromEnv, "onboarding@resend.dev") : sender;
   if (!isCustomSenderDomain(resendSender.address)) {
     resendSender = {
@@ -259,7 +273,10 @@ export async function sendEmail({
     };
   }
 
-  const preferResend = hasResend && !hasExplicitSmtpConfig && !matchedTenantSmtp;
+  // Avec un SMTP configuré, éviter l’expéditeur de test limité au compte Resend.
+  const testSender = resendSender.address.toLowerCase().endsWith("@resend.dev");
+  const useResend = hasResend && (!testSender || !(hasEnvSmtp || hasExplicitSmtpConfig || matchedTenantSmtp));
+  const preferResend = useResend && !hasExplicitSmtpConfig && !matchedTenantSmtp;
 
   const sendViaResend = async (): Promise<{ success: boolean; id?: string; error?: string }> => {
     try {
@@ -352,7 +369,7 @@ export async function sendEmail({
       console.log(`[SMTP EMAIL SENT] From: "${sender.name}" <${sender.address}> -> To: ${to} | ID: ${info.messageId}`);
       return { success: true, id: info.messageId };
     } catch (smtpErr: any) {
-      console.error("[SMTP ERROR]", smtpErr?.code, smtpErr?.responseCode);
+      console.error("[SMTP ERROR]", smtpErr?.code, smtpErr?.responseCode, smtpErr?.message);
 
       // Automatic fallback to official RKonekte Gmail SMTP if not already using it
       const fallbackUser = envUser;
@@ -364,12 +381,12 @@ export async function sendEmail({
           const fbIsGmailHost = fbHost.toLowerCase().includes("gmail.com");
           const fbTransporter = nodemailer.createTransport({
             host: fbHost,
-            port: parseInt(process.env.SMTP_PORT || "465", 10),
+            port: parseInt(mailEnv.SMTP_PORT || "465", 10),
             secure: true,
             auth: { user: fallbackUser, pass: fallbackPass },
             ...(fbIsGmailHost ? {} : { tls: { rejectUnauthorized: false } }),
           });
-          const fbSender = formatSender(process.env.EMAIL_FROM, fallbackUser);
+          const fbSender = formatSender(mailEnv.EMAIL_FROM, fallbackUser);
           const fbPayload: Record<string, any> = {
             from: fbSender,
             to,
@@ -391,7 +408,7 @@ export async function sendEmail({
         }
       }
 
-      if (hasResend && !preferResend) {
+      if (useResend && !preferResend) {
         const resendFallback = await sendViaResend();
         if (resendFallback.success) {
           return resendFallback;
@@ -404,7 +421,7 @@ export async function sendEmail({
   }
 
   // 3. Fallback to Resend API if API Key is configured
-  if (hasResend) {
+  if (useResend) {
     return await sendViaResend();
   }
 

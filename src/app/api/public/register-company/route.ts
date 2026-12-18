@@ -248,13 +248,18 @@ export async function POST(req: NextRequest) {
       text: emailPlainText,
     });
 
+    if (!emailResult.success) {
+      console.error("[REGISTER COMPANY EMAIL FAILED]", normalizedCompanyEmail, emailResult.error);
+    }
+
     return NextResponse.json({
       success: true,
       emailSent: emailResult.success,
-      message: `Votre compte a été enregistré. Un email pour définir votre mot de passe a été envoyé à ${normalizedCompanyEmail}.`,
+      message: emailResult.success
+        ? "Compte enregistré. L’e-mail d’activation a été pris en charge."
+        : "Compte enregistré. L’envoi du lien d’activation a échoué.",
       companyName,
       companyEmail: normalizedCompanyEmail,
-      verificationLink,
       organizationId: orgId,
     });
   } catch (err: any) {

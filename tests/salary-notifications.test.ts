@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { sendWhatsAppMessage } from "@/lib/notifications/whatsapp";
 import { sendEmail } from "@/lib/notifications/email";
@@ -8,6 +9,7 @@ const mail = { to: "person@example.invalid", subject: "Test", html: "Test", rese
 const message = { toPhone: "+50900000000", messageText: "Test" };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -26,7 +28,7 @@ it("exige une référence de prise en charge WhatsApp", async () => {
   expect(await sendWhatsAppMessage(message)).toMatchObject({ success: true, messageId: "wa123" });
 });
 
-it("utilise Resend pour les salaires sans basculer sur SMTP", async () => {
+it("respecte le mode Resend exclusif sans basculer sur SMTP", async () => {
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({ id: "mail123" }))
     .mockResolvedValueOnce(Response.json({ message: "restricted" }, { status: 403 }));
@@ -43,4 +45,32 @@ it("utilise Resend pour les salaires sans basculer sur SMTP", async () => {
   expect((await sendEmail(mail)).success).toBe(false);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(sendMail).not.toHaveBeenCalled();
+});
+
+it.each(["", "fake"])("utilise SMTP si Resend est absent ou limité au domaine de test (%s)", async key => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubEnv("RESEND_API_KEY", key);
+  vi.stubEnv("RESEND_FROM", "onboarding@resend.dev");
+  vi.stubEnv("SMTP_HOST", "smtp.gmail.com");
+  vi.stubEnv("SMTP_USER", "sender@example.invalid");
+  vi.stubEnv("SMTP_PASS", "fake");
+  sendMail.mockResolvedValueOnce({ messageId: "smtp123", accepted: [mail.to] });
+  expect(await sendEmail({ ...mail, resendOnly: false })).toMatchObject({ success: true, id: "smtp123" });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("utilise la configuration locale en développement malgré les anciennes variables du terminal", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SMTP_PASS", "obsolete");
+  vi.stubEnv("RESEND_API_KEY", "obsolete");
+  vi.stubEnv("RESEND_FROM", "stale@example.invalid");
+  vi.spyOn(fs, "existsSync").mockImplementation(file => String(file).endsWith(".env"));
+  vi.spyOn(fs, "readFileSync").mockReturnValue("SMTP_HOST=smtp.gmail.com\nSMTP_USER=sender@example.invalid\nSMTP_PASS=current\n# RESEND_API_KEY=disabled");
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  sendMail.mockResolvedValueOnce({ messageId: "smtp-id", accepted: [mail.to] });
+  expect((await sendEmail({ ...mail, resendOnly: false })).success).toBe(true);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(sendMail.mock.lastCall?.[0].from.address).toBe("sender@example.invalid");
 });

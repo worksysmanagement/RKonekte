@@ -161,13 +161,18 @@ export async function POST(
       isResend: true,
     });
 
-    await sendEmail({
+    const delivery = await sendEmail({
       to: user.email,
       subject: emailSubject,
       html: emailHtml,
       text: emailPlainText,
     });
 
+    if (!delivery.success) {
+      return NextResponse.json({
+        error: "Le nouveau lien n’a pas pu être envoyé. L’ancien lien a été révoqué. Réessayez le renvoi.",
+      }, { status: 502 });
+    }
     return NextResponse.json({
       success: true,
       message: `Un nouveau lien a été envoyé à ${user.email}. L'ancien lien a été révoqué.`,

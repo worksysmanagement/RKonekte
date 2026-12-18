@@ -85,6 +85,10 @@ npx wrangler secret put WHATSAPP_BUSINESS_ACCOUNT_ID
 npx wrangler secret put TURNSTILE_SECRET_KEY
 ```
 
+Le fichier `.env` de votre ordinateur n'est pas transmis au Worker Cloudflare. En production, configurez la clé Resend dans les secrets du Worker et utilisez un expéditeur dont le domaine est vérifié dans Resend. La clé doit autoriser l'envoi d'e-mails. Configurez également `RESEND_FROM` et `APP_URL` dans les variables du Worker avec votre expéditeur et le vrai domaine de l'application; ne gardez pas les valeurs d'exemple de `wrangler.toml`.
+
+Pour un développement local via Gmail, `.env` doit contenir `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_USER` (l'adresse Gmail complète) et `SMTP_PASS` (le mot de passe d'application Google, pas le mot de passe normal du compte). Le compte doit avoir la validation en deux étapes activée et l'adresse utilisée dans `SMTP_USER` doit correspondre au compte ayant généré ce mot de passe d'application.
+
 ---
 
 ## 6. Étape 5 : Initialisation des Données (Seed Production)
